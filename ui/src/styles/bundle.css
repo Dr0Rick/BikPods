@@ -1241,20 +1241,31 @@
   align-items: center;
   gap: var(--space-3);
   text-align: center;
-  animation: wp-rise var(--dur-slow) var(--ease-enter);
 }
 .wp-popup__close {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
 }
+.wp-popup__picture {
+  display: grid;
+  place-items: center;
+  width: 320px;
+  height: 176px;
+  margin-block: calc(-1 * var(--space-1));
+}
+.wp-popup__stage {
+  width: 320px;
+  height: 176px;
+}
 .wp-popup__art {
-  width: 176px;
-  height: 96px;
+  width: 220px;
+  height: 121px;
 }
 .wp-popup__name {
-  font-size: 16px;
-  line-height: 22px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 28px;
   font-weight: 600;
   max-width: 100%;
   overflow: hidden;
@@ -1273,21 +1284,6 @@
   width: 100%;
   margin-top: var(--space-1);
 }
-.wp-popup__done {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-pill);
-  background: var(--success);
-  color: var(--surface-card);
-  display: grid;
-  place-items: center;
-  animation: wp-pop var(--dur-slow) var(--ease-enter);
-}
-.wp-popup__done .wp-icon {
-  width: 24px;
-  height: 24px;
-  stroke-width: 2.25;
-}
 .wp-popup__fail {
   width: 48px;
   height: 48px;
@@ -1296,16 +1292,6 @@
   color: var(--warning);
   display: grid;
   place-items: center;
-}
-@keyframes wp-pop {
-  from {
-    transform: scale(0.6);
-    opacity: 0;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
 }
 .wp-popup__list {
   display: flex;

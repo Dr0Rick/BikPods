@@ -25,6 +25,7 @@ internal sealed partial class TrayApp
     private bool _mainInitSent;
     private Point? _mainPosition;
     private PopupWindow? _popup;
+    private PopupSlide? _popupSlide;
     private bool _popupShown;
     private double _popupHeight;
     private bool _popupParked;
@@ -248,6 +249,7 @@ internal sealed partial class TrayApp
         WritePrefs(w);
         w.WriteBoolean("startup", StartupRegistration.IsEnabled());
         w.WriteBoolean("autoSwitch", _prefs.AutoSwitch);
+        w.WriteBoolean("showCasePopup", _prefs.ShowCasePopup != false);
         w.WriteBoolean("firstRun", !_prefs.FirstRunDone);
         w.WriteBoolean("adapterUnsupported", _adapterUnsupported);
         w.WriteBoolean("restartPending", _restartPending);
@@ -381,9 +383,15 @@ internal sealed partial class TrayApp
             return;
         }
         Log.Info("ui", "popup: park");
-        HidePopup();
-        window.Pane.Post(OffersMessage());
         _popupParked = true;
+        if (_popupShown)
+        {
+            HidePopup();
+        }
+        else if (!_popupSlide!.Leaving)
+        {
+            window.Pane.Post(OffersMessage());
+        }
         _popupSuspendPending = true;
         _popupTimer.Interval = (int)SuspendAfter.TotalMilliseconds;
         _popupTimer.Start();
@@ -415,8 +423,9 @@ internal sealed partial class TrayApp
         var pane = new WebPane(OnPopupMessage, OnPaneFailed);
         var window = new PopupWindow(PopupBackground, Dark, pane);
         window.ScaleChanged += PlacePopup;
-        window.CloseRequested += HidePopup;
+        window.CloseRequested += () => HidePopup();
         _popup = window;
+        _popupSlide = new PopupSlide(window);
         _popupShown = false;
         _popupHeight = 0;
         (Rectangle area, uint dpi) = NativeUi.PrimaryMonitor();
@@ -426,6 +435,7 @@ internal sealed partial class TrayApp
         window.Bounds = new Rectangle(area.Right - width, area.Bottom - height, width, height);
         pane.SetBounds(new Rectangle(0, 0, width, height));
         nint handle = window.Handle;
+        NativeUi.SetWindowInt(handle, NativeUi.DwmwaTransitionsForceDisabled, 1);
         try
         {
             CoreWebView2Environment environment = await EnvironmentAsync();
@@ -467,7 +477,7 @@ internal sealed partial class TrayApp
         {
             Log.Info("ui", "popup: show");
             _popupShown = true;
-            window.Show();
+            _popupSlide!.Show();
             PostVisibility(window.Pane, true);
             _host.SetHotKey(true);
         }
@@ -484,10 +494,10 @@ internal sealed partial class TrayApp
         int width = (int)MathF.Round(PopupWindow.WidthDip * scale);
         int height = (int)Math.Ceiling(_popupHeight * scale);
         int margin = (int)MathF.Round(PopupWindow.MarginDip * scale);
-        NativeUi.SetBounds(window.Handle, new Rectangle(area.Right - margin - width, area.Bottom - margin - height, width, height));
+        _popupSlide!.Place(new Rectangle(area.Right - margin - width, area.Bottom - margin - height, width, height));
     }
 
-    private void HidePopup()
+    private void HidePopup(bool animate = true)
     {
         if (_popup is not { } window || !_popupShown)
         {
@@ -496,8 +506,17 @@ internal sealed partial class TrayApp
         Log.Info("ui", "popup: hide");
         _popupShown = false;
         _host.SetHotKey(false);
-        PostVisibility(window.Pane, false);
-        window.Hide();
+        _popupSlide!.Hide(
+            () =>
+            {
+                window.Hide();
+                PostVisibility(window.Pane, false);
+                if (_popupParked)
+                {
+                    window.Pane.Post(OffersMessage());
+                }
+            },
+            animate);
     }
 
     private void DestroyPopup()
@@ -506,9 +525,10 @@ internal sealed partial class TrayApp
         {
             return;
         }
-        HidePopup();
+        HidePopup(animate: false);
         Log.Info("ui", "popup: destroy");
         _popup = null;
+        _popupSlide = null;
         _popupParked = false;
         _popupTimer.Stop();
         window.Destroy();

@@ -157,7 +157,8 @@ export type UpdateInfo = {
   auto: boolean;
   dismissed: string | null;
 };
-type OfferState = 'offer' | 'connecting' | 'connected' | 'failed';
+export type OfferState =
+  'offer' | 'connecting' | 'connected' | 'failed' | 'battery';
 export type Offer = {
   id: DeviceId;
   name: string;
@@ -249,6 +250,7 @@ type MainInit = { type: 'init' } & Labels &
     windowsLanguageName: string;
     startup: boolean;
     autoSwitch: boolean;
+    showCasePopup: boolean;
     firstRun: boolean;
     adapterUnsupported: boolean;
     restartPending: boolean;
@@ -310,6 +312,7 @@ export type MainToHost =
         | 'setAccent'
         | 'setStartup'
         | 'setAutoSwitch'
+        | 'setCasePopup'
         | 'setAutoUpdate'
         | 'setMixerEnabled'
         | 'setHotkeySounds'
@@ -366,6 +369,7 @@ export type PopupToHost =
   | { type: 'ready'; page: 'popup' }
   | { type: 'popupConnect'; id: DeviceId }
   | { type: 'popupCancel' }
+  | { type: 'popupOpenMain' }
   | { type: 'popupDismiss'; ids: DeviceId[] }
   | { type: 'popupSize'; height: number };
 

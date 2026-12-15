@@ -36,13 +36,19 @@ internal static unsafe partial class NativeUi
     public const uint ModWin = 0x0008;
     public const uint ModNoRepeat = 0x4000;
 
+    public const int DwmwaTransitionsForceDisabled = 3;
     public const int DwmwaUseImmersiveDarkMode = 20;
     public const int DwmwaWindowCornerPreference = 33;
     public const int DwmwaCloak = 13;
     public const int DwmwcpRound = 2;
 
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
+    private const nint HwndTopmost = -1;
+    private const int GwlExStyle = -20;
+    private const uint SpiGetClientAreaAnimation = 0x1042;
     private const uint MonitorDefaultToNearest = 2;
     private const uint MonitorDefaultToPrimary = 1;
     private const uint MuiLanguageName = 0x8;
@@ -116,6 +122,19 @@ internal static unsafe partial class NativeUi
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
 
+    [LibraryImport("user32.dll", EntryPoint = "FindWindowW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint FindWindow(string className, nint title);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static partial int GetWindowLong(nint hwnd, int index);
+
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmFlush();
+
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromPoint(long point, uint flags);
 
@@ -141,6 +160,35 @@ internal static unsafe partial class NativeUi
 
     public static void SetBounds(nint hwnd, Rectangle bounds) =>
         SetWindowPos(hwnd, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, SwpNoZOrder | SwpNoActivate);
+
+    public static void MoveTo(nint hwnd, Point at) =>
+        SetWindowPos(hwnd, 0, at.X, at.Y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+
+    public static void PlaceOnTop(nint hwnd) =>
+        SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
+
+    public static void PlaceBehindTaskbar(nint hwnd)
+    {
+        nint taskbar = FindWindow("Shell_TrayWnd", 0);
+        if (taskbar != 0 && (GetWindowLong(taskbar, GwlExStyle) & WsExTopmost) != 0)
+        {
+            SetWindowPos(hwnd, taskbar, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
+        }
+        else
+        {
+            PlaceOnTop(hwnd);
+        }
+    }
+
+    public static bool AnimationsEnabled() => !SystemParametersInfo(SpiGetClientAreaAnimation, 0, out int on, 0) || on != 0;
+
+    public static void WaitForRefresh()
+    {
+        if (DwmFlush() < 0)
+        {
+            Thread.Sleep(8);
+        }
+    }
 
     public static void SetWindowInt(nint hwnd, int attribute, int value) => DwmSetWindowAttribute(hwnd, attribute, value, sizeof(int));
 

@@ -75,6 +75,7 @@ export const store = {
   mic: 'notActive' as MicStatus,
   startup: false,
   autoSwitch: false,
+  showCasePopup: true,
   firstRun: false,
   adapterUnsupported: false,
   restartPending: false,
@@ -272,6 +273,7 @@ export const apply = (msg: HostToMain): void => {
     case 'init':
       store.startup = msg.startup;
       store.autoSwitch = msg.autoSwitch;
+      store.showCasePopup = msg.showCasePopup;
       store.firstRun = msg.firstRun;
       store.adapterUnsupported = msg.adapterUnsupported;
       store.restartPending = msg.restartPending;

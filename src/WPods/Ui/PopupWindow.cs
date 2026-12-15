@@ -6,6 +6,7 @@ internal sealed class PopupWindow : Form
     public const int MarginDip = 12;
 
     private bool _dark;
+    private bool _moving;
 
     public PopupWindow(Color background, bool dark, WebPane pane)
     {
@@ -20,6 +21,8 @@ internal sealed class PopupWindow : Form
     }
 
     public WebPane Pane { get; }
+
+    public void SetMoving(bool moving) => _moving = moving;
 
     public event Action? ScaleChanged;
 
@@ -81,7 +84,10 @@ internal sealed class PopupWindow : Form
     protected override void OnMove(EventArgs e)
     {
         base.OnMove(e);
-        Pane.NotifyMoved();
+        if (!_moving)
+        {
+            Pane.NotifyMoved();
+        }
     }
 
     protected override void WndProc(ref Message m)

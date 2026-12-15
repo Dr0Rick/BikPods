@@ -11,6 +11,7 @@ public enum OfferState
     Connecting,
     Connected,
     Failed,
+    Battery,
 }
 
 public sealed record NearbyOffer(ulong Address, string Name, AirPodsModel Model, PodBatteries Batteries, OfferState State);
@@ -18,6 +19,7 @@ public sealed record NearbyOffer(ulong Address, string Name, AirPodsModel Model,
 public sealed class NearbyService : IDisposable
 {
     private const long GoneMs = 45_000;
+    private const long BudsOutMs = 15_000;
     private const short LostRssi = -127;
     private const long MissLogIntervalMs = 10_000;
     private const int MaxResolvedAddresses = 256;
@@ -33,6 +35,8 @@ public sealed class NearbyService : IDisposable
     private GCHandle _self;
     private nint _radioNotify;
     private bool _expiryArmed;
+    private readonly System.Threading.Timer _lidTimer;
+    private long _lidDue = long.MaxValue;
     private bool _disposed;
     private int _generation;
     private NearbyOffer[] _offers = [];
@@ -45,6 +49,7 @@ public sealed class NearbyService : IDisposable
     {
         _connections = connections;
         _expiry = new System.Threading.Timer(static state => ((NearbyService)state!).OnExpiry(), this, Timeout.Infinite, Timeout.Infinite);
+        _lidTimer = new System.Threading.Timer(static state => ((NearbyService)state!).OnLidTimer(), this, Timeout.Infinite, Timeout.Infinite);
     }
 
     public IReadOnlyList<NearbyOffer> Offers => Volatile.Read(ref _offers);
@@ -243,6 +248,7 @@ public sealed class NearbyService : IDisposable
         lock (_lock)
         {
             _expiry.Dispose();
+            _lidTimer.Dispose();
             foreach (Pair pair in _pairs.Values)
             {
                 pair.CancelConnect();
@@ -323,11 +329,12 @@ public sealed class NearbyService : IDisposable
                 return;
             }
             AirPodsModel model = pair.Offer?.Model ?? Models.FromProximityId(Proximity.ModelId(data)) ?? Models.FromModelNumber(pair.ModelNumber) ?? Models.Unknown;
-            if (Proximity.ReadBatteries(data, pair.EncCipher, model.SingleBattery, pair.Offer?.Batteries ?? default) is not { } batteries)
+            if (Proximity.ReadBatteries(data, pair.EncCipher, model.SingleBattery, pair.Present ? pair.Batteries : default) is not { } batteries)
             {
                 CountAndLog(ref _drops, ref _dropWindowStart, "dropped (encrypted levels do not confirm the clear ones)");
                 return;
             }
+            pair.Batteries = batteries;
             bool wasNearby = pair.Nearby;
             bool wasOpen = pair.LidOpen;
             bool wasBudInCase = pair.BudInCase;
@@ -390,8 +397,13 @@ public sealed class NearbyService : IDisposable
             }
         }
         bool wasOpen = pair.LidOpen;
-        pair.LidOpen = Proximity.IsLidOpen(data);
         bool budInCase = Proximity.IsBudInCase(data);
+        bool caseOpened = pair.Lid.Report(Proximity.IsLidOpen(data), budInCase, pair.LastSeen);
+        if (pair.Lid.ClosesAt != 0 && pair.Lid.ClosesAt < _lidDue)
+        {
+            _lidDue = pair.Lid.ClosesAt;
+            _lidTimer.Change(Math.Max(1, pair.Lid.ClosesAt - pair.LastSeen), Timeout.Infinite);
+        }
         if (arrived || wasOpen != pair.LidOpen || budInCase != pair.BudInCase)
         {
             Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.LidOpen ? "open" : "closed")}, bud in case={budInCase}, linkUp={pair.LinkUp}");
@@ -405,16 +417,23 @@ public sealed class NearbyService : IDisposable
         }
         pair.InEar = inEar;
         pair.Activity = activity;
-        pair.InClosedCase = !pair.LidOpen && Proximity.AreBothInCase(data);
+        pair.BothInCase = Proximity.AreBothInCase(data);
+        pair.InClosedCase = !pair.LidOpen && pair.BothInCase;
+        if (budInCase)
+        {
+            pair.BudsOutSince = 0;
+        }
+        else if (pair.BudsOutSince == 0)
+        {
+            pair.BudsOutSince = pair.LastSeen;
+        }
         if (pair.Offer is { } offer)
         {
-            if (!offer.Model.SingleBattery && !pair.LidOpen && offer.State != OfferState.Connecting)
+            if (RemoveIfClosed(pair, offer) || RemoveIfLeft(pair, offer))
             {
-                Log.Info("nearby", $"offer {Mac.Format(pair.Address)} removed: lid closed (was {offer.State})");
-                pair.Offer = null;
                 return true;
             }
-            if (pair.LinkUp || batteries == offer.Batteries)
+            if (batteries == offer.Batteries)
             {
                 return false;
             }
@@ -423,15 +442,80 @@ public sealed class NearbyService : IDisposable
         }
         if (pair.LinkUp)
         {
-            return false;
+            if (!caseOpened || model.SingleBattery || _connections.Settings.Ui.ShowCasePopup == false)
+            {
+                return false;
+            }
+            pair.Offer = new NearbyOffer(pair.Address, pair.Name, model, batteries, OfferState.Battery);
+            Log.Info("nearby", $"{Mac.Format(pair.Address)} case opened while connected: battery shown ({model.Name})");
+            return true;
         }
-        if (model.SingleBattery ? !arrived : (!pair.LidOpen || wasOpen || !budInCase))
+        if (model.SingleBattery ? !arrived : !caseOpened)
         {
             return false;
         }
         pair.Offer = new NearbyOffer(pair.Address, pair.Name, model, batteries, OfferState.Offer);
         Log.Info("nearby", $"offer {Mac.Format(pair.Address)} created ({model.Name})");
         return true;
+    }
+
+    private static bool RemoveIfClosed(Pair pair, NearbyOffer offer)
+    {
+        if (offer.Model.SingleBattery || pair.LidOpen || offer.State == OfferState.Connecting || !pair.BudInCase)
+        {
+            return false;
+        }
+        Log.Info("nearby", $"offer {Mac.Format(pair.Address)} removed: lid closed (was {offer.State})");
+        pair.Offer = null;
+        return true;
+    }
+
+    private static bool RemoveIfLeft(Pair pair, NearbyOffer offer)
+    {
+        if (offer.Model.SingleBattery || pair.BudsOutSince == 0 || pair.LastSeen - pair.BudsOutSince < BudsOutMs
+            || offer.State is not (OfferState.Offer or OfferState.Failed))
+        {
+            return false;
+        }
+        Log.Info("nearby", $"offer {Mac.Format(pair.Address)} removed: both buds out for {BudsOutMs} ms (was {offer.State})");
+        pair.Offer = null;
+        return true;
+    }
+
+    private void OnLidTimer()
+    {
+        bool changed = false;
+        bool nearbyChanged = false;
+        lock (_lock)
+        {
+            long now = Environment.TickCount64;
+            long next = long.MaxValue;
+            foreach (Pair pair in _pairs.Values)
+            {
+                bool wasNearby = pair.Nearby;
+                if (pair.Lid.Settle(now))
+                {
+                    Log.Info("nearby", $"{Mac.Format(pair.Address)} lid closed, bud in case={pair.BudInCase}, linkUp={pair.LinkUp}");
+                    pair.InClosedCase = pair.BothInCase;
+                    changed |= pair.Offer is { } offer && RemoveIfClosed(pair, offer);
+                    nearbyChanged |= pair.Nearby != wasNearby;
+                }
+                else if (pair.Lid.ClosesAt != 0)
+                {
+                    next = Math.Min(next, pair.Lid.ClosesAt);
+                }
+            }
+            _lidDue = next;
+            if (next != long.MaxValue)
+            {
+                _lidTimer.Change(Math.Max(1, next - now), Timeout.Infinite);
+            }
+            if (changed)
+            {
+                Publish();
+            }
+        }
+        Raise(changed, nearbyChanged);
     }
 
     private void OnExpiry()
@@ -456,9 +540,10 @@ public sealed class NearbyService : IDisposable
                 }
                 nearbyChanged |= pair.Nearby;
                 pair.Present = false;
-                pair.LidOpen = false;
+                pair.Lid.Gone();
+                pair.BudsOutSince = 0;
                 Log.Info("nearby", $"{Mac.Format(pair.Address)} gone (no adverts for 45 s), offer={pair.Offer?.State.ToString() ?? "none"}");
-                if (pair.Offer is { State: OfferState.Offer or OfferState.Failed })
+                if (pair.Offer is { State: OfferState.Offer or OfferState.Failed or OfferState.Battery })
                 {
                     pair.Offer = null;
                     changed = true;
@@ -510,13 +595,18 @@ public sealed class NearbyService : IDisposable
         pair.LinkUp = up;
         if (!up)
         {
-            return false;
+            if (pair.Offer is not { State: OfferState.Connected or OfferState.Battery })
+            {
+                return false;
+            }
+            pair.Offer = null;
+            return true;
         }
         pair.Link?.TrySetResult();
         if (pair.Offer is { State: OfferState.Offer or OfferState.Failed } offer)
         {
-            Log.Info("nearby", $"offer {Mac.Format(pair.Address)} removed: link up (was {offer.State})");
-            pair.Offer = null;
+            Log.Info("nearby", $"offer {Mac.Format(pair.Address)} connected: link up (was {offer.State})");
+            pair.Offer = offer with { State = OfferState.Connected };
             return true;
         }
         return false;
@@ -635,9 +725,13 @@ public sealed class NearbyService : IDisposable
         public string? ModelNumber { get; set; }
         public bool LinkUp { get; set; }
         public bool Present { get; set; }
-        public bool LidOpen { get; set; }
+        public CaseLid Lid { get; } = new();
+        public bool LidOpen => Lid.Open;
+        public long BudsOutSince { get; set; }
+        public PodBatteries Batteries { get; set; }
         public bool BudInCase { get; set; }
         public bool InClosedCase { get; set; }
+        public bool BothInCase { get; set; }
         public bool InEar { get; set; }
         public byte Activity { get; set; }
         public long LastSeen { get; set; }

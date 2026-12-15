@@ -19,6 +19,8 @@
     <Compile Include="..\..\src\WPods\Core\SmartRouting.cs" Link="SmartRouting.cs" />
     <Compile Include="..\..\src\WPods\Core\AutoSwitchPolicy.cs" Link="AutoSwitchPolicy.cs" />
     <Compile Include="..\..\src\WPods\Core\AutoSwitchTracker.cs" Link="AutoSwitchTracker.cs" />
+    <Compile Include="..\..\src\WPods\Nearby\CaseLid.cs" Link="CaseLid.cs" />
+    <Compile Include="..\..\src\WPods\Ui\SlideMotion.cs" Link="SlideMotion.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

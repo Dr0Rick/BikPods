@@ -35,6 +35,7 @@ public sealed record UiPrefs
 
     public string Theme { get; init; } = "auto";
     public bool UseAccent { get; init; }
+    public bool? ShowCasePopup { get; init; }
     public string Language { get; init; } = "system";
     public double WindowHeight { get; init; } = 640;
     public bool FirstRunDone { get; init; }

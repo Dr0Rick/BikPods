@@ -10,7 +10,7 @@
 
 I wanted my AirPods to jump between my iPhone and my Windows laptop the way they do between Apple devices. Windows doesn't do that, so BikPods does.
 
-It's a modified version of [WPods](https://github.com/FPNDev/wpods) 0.4.5 by fpndev. The AirPods controls, the microphone work and the Bluetooth service are theirs. The iPhone switching, the new name and the icon are what I added in December 2026.
+It's a modified version of [WPods](https://github.com/FPNDev/wpods) 0.4.5 by fpndev. The AirPods controls, the microphone work and the Bluetooth service are theirs. The iPhone switching, the 3D popup, the new name and the icon are what I added in December 2026. The battery popup for AirPods that are already connected comes from a newer WPods version, by Yuri Gentili.
 
 ## Switching with an iPhone
 
@@ -26,6 +26,20 @@ Things worth knowing:
 - If the iPhone stops taking over, put both AirPods in the case for ten seconds and take them out again.
 - While this is on, your PC tells the AirPods it was made by Apple, because they only share themselves between Apple devices. Nothing else sees that, but it isn't something Apple supports.
 
+## The popup
+
+<img src="docs/screenshots/popup.gif" width="320" align="right" alt="The popup: the case opens and turns, then the AirPods come out and their battery levels appear below">
+
+Open the case near your PC and a card slides up in the corner of the screen. The lid opens, the case turns, and you can connect from there. Once the AirPods are connected they come out of the case and you see how full each part is.
+
+If they're already connected, opening the case just shows the battery for a few seconds. You can turn that off with **AirPods case popup** on the Windows settings page.
+
+The 3D models are my own, drawn live with WebGL, so there's no Apple artwork in here. AirPods Max get a flat picture. If you've turned off animation effects in Windows, nothing moves.
+
+It needs one connection first: BikPods can only recognise your AirPods nearby after they've been connected once.
+
+<br clear="right">
+
 ## Everything else it does
 
 What you get depends on your AirPods model.
@@ -33,7 +47,6 @@ What you get depends on your AirPods model.
 **Everyday**
 - Battery for the left bud, the right bud and the case, with a warning when it's low
 - Connect and disconnect from the app or with a hotkey
-- A popup when your AirPods are nearby, like the one on an iPhone
 - Audio pauses when you take a bud out
 
 **Sound**
