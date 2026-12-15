@@ -9,6 +9,7 @@ EXPORTS
     wpn_media_pause_all
     wpn_media_resume_paused
     wpn_media_forget
+    wpn_media_playing
     wpn_audio_is_default_output
     wpn_fp_set_ftz_daz
     wpn_mixer_init

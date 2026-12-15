@@ -74,6 +74,7 @@ export const store = {
   stateCaps: new Set<Capability>(),
   mic: 'notActive' as MicStatus,
   startup: false,
+  autoSwitch: false,
   firstRun: false,
   // The PC's only Bluetooth adapters aren't connected over USB (error B3).
   adapterUnsupported: false,
@@ -274,6 +275,7 @@ export const apply = (msg: HostToMain): void => {
   switch (msg.type) {
     case 'init':
       store.startup = msg.startup;
+      store.autoSwitch = msg.autoSwitch;
       store.firstRun = msg.firstRun;
       store.adapterUnsupported = msg.adapterUnsupported;
       store.restartPending = msg.restartPending;

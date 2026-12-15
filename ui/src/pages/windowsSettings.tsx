@@ -94,6 +94,15 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
       post({ type: 'setStartup', value });
     },
   });
+  const autoSwitch = createSwitchRow({
+    id: 'autoSwitchTitle',
+    title: 'windows.autoSwitch',
+    desc: 'windows.autoSwitchDesc',
+    onChange: (value) => {
+      store.autoSwitch = value;
+      post({ type: 'setAutoSwitch', value });
+    },
+  });
   const accent = createSwitchRow({
     id: 'accentTitle',
     title: 'windows.accent',
@@ -181,6 +190,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
               <Icon name="chevron-right" />
             </span>
           </button>
+          {autoSwitch.row}
           {startup.row}
           <div class="wp-row wp-row--stack">
             <div class="wp-row__head">
@@ -259,6 +269,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
     renderHost(latencyMic, d.host.lowLatencyMic, locked);
     setHidden(latencyMicNote, !d.host.lowLatencyMic || hdVoiceOn);
     setHidden(latencyMicHdNote, !d.host.lowLatencyMic || !hdVoiceOn);
+    setChecked(autoSwitch.input, store.autoSwitch);
     setChecked(startup.input, store.startup);
     theme.set(getTheme());
     setChecked(accent.input, getUseAccent());

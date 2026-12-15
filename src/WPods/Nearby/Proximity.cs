@@ -31,6 +31,12 @@ internal static class Proximity
     /// <summary>Status bit 2 (both in case), bit 4 (one in case) or bit 6 (this bud in case).</summary>
     public static bool IsBudInCase(ReadOnlySpan<byte> data) => (data[5] & 0x54) != 0;
 
+    /// <summary>Status bits 1 and 3: one per bud in an ear.</summary>
+    public static bool IsInEar(ReadOnlySpan<byte> data) => (data[5] & 0x0A) != 0;
+
+    /// <summary>Byte 10, what the AirPods do: 0 not connected, 4 idle, 5 music, 6 call, 7 ringing, 9 hanging up.</summary>
+    public static byte Activity(ReadOnlySpan<byte> data) => data[10];
+
     /// <summary>Status bit 2: both buds in the case.</summary>
     public static bool AreBothInCase(ReadOnlySpan<byte> data) => (data[5] & 0x04) != 0;
 

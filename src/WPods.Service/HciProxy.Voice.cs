@@ -194,7 +194,7 @@ internal sealed partial class HciProxy
     private void DeclineEndedLocked(Link link, HandsFreeDecline decline)
     {
         link.Decline = null;
-        if (!HdVoiceOn(link.Address))
+        if (!GatewayWanted(link.Address))
         {
             return;
         }
@@ -308,7 +308,7 @@ internal sealed partial class HciProxy
             return;
         }
         Log.Info("hfp", $"{link.Address:X12}: Windows' RFCOMM channel 0x{cid:X4} closing");
-        if (link.WindowsRfcomm.Count == 0 && HdVoiceOn(link.Address))
+        if (link.WindowsRfcomm.Count == 0 && GatewayWanted(link.Address))
         {
             HoldGatewayLocked(link, GatewayRecheckDelay);
             _ = RecheckGatewayAsync(link.Address, GatewayRecheckDelay);
@@ -331,7 +331,7 @@ internal sealed partial class HciProxy
         {
             return;
         }
-        bool wanted = HdVoiceOn(address) && BluetoothRegistry.HandsFreeEnabled(_localAddress, address) == false;
+        bool wanted = GatewayWanted(address) && BluetoothRegistry.HandsFreeEnabled(_localAddress, address) == false;
         if (!wanted && link.Decline is { Gateway: not null } running)
         {
             Log.Info("hfp", $"{address:X12}: HD voice off: ending our Hands-Free session");

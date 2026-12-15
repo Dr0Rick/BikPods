@@ -52,6 +52,8 @@ public sealed record UiPrefs
     /// <summary>Main window height in DIPs.</summary>
     public double WindowHeight { get; init; } = 640;
     public bool FirstRunDone { get; init; }
+    /// <summary>The AirPods follow the sound between this PC and an iPhone (experimental).</summary>
+    public bool AutoSwitch { get; init; }
     /// <summary>Version whose "update available" note the user dismissed.</summary>
     public string? DismissedUpdate { get; init; }
     /// <summary>The Mixer page hides unplugged endpoints (picked ones always show).</summary>

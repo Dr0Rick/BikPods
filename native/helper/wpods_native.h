@@ -46,6 +46,8 @@ int32_t __stdcall wpn_media_pause_all(void);
 // Returns the number of sessions resumed (0 = nothing remembered, set forgotten by the watch, a session is
 // playing, or none still paused), negative HRESULT when nothing was resumed because of an error (same codes).
 int32_t __stdcall wpn_media_resume_paused(void);
+// Number of sessions whose PlaybackStatus is Playing now, or a negative HRESULT.
+int32_t __stdcall wpn_media_playing(void);
 // Forgets the remembered sessions without resuming them and stops watching.
 void __stdcall wpn_media_forget(void);
 // Returns 1 if the default eConsole render endpoint (the endpoint Windows plays to) belongs to the

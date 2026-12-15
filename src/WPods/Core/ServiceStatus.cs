@@ -52,6 +52,7 @@ internal sealed class ServiceStatus : IDisposable
     private readonly Lock _lock = new();
     // HD voice per pair as last set; sent again after every connect, as the pipe may have been closed meanwhile.
     private readonly Dictionary<ulong, bool> _hdVoice = [];
+    private bool? _autoSwitch;
     private readonly Timer _reconnect;
     private NamedPipeClientStream? _pipe;
     private ServiceState? _state;
@@ -93,6 +94,21 @@ internal sealed class ServiceStatus : IDisposable
             SendHdVoice(address, on);
         }
     }
+
+    /// <summary>Tells the service to let the AirPods share this PC with an iPhone; sent again after every reconnect.</summary>
+    public void SetAutoSwitch(bool on)
+    {
+        lock (_lock)
+        {
+            _autoSwitch = on;
+            if (_pipe is not null)
+            {
+                SendAutoSwitch(on);
+            }
+        }
+    }
+
+    private void SendAutoSwitch(bool on) => Send([ServicePipes.SetAutoSwitchMessage, on ? (byte)1 : (byte)0], $"auto-switch {(on ? "on" : "off")}");
 
     private void SendHdVoice(ulong address, bool on)
     {
@@ -177,6 +193,10 @@ internal sealed class ServiceStatus : IDisposable
             foreach ((ulong address, bool on) in _hdVoice)
             {
                 SendHdVoice(address, on);
+            }
+            if (_autoSwitch is { } autoSwitch)
+            {
+                SendAutoSwitch(autoSwitch);
             }
         }
         _ = ReadLoopAsync(pipe);

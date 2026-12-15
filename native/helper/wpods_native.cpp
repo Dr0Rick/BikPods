@@ -587,6 +587,19 @@ int32_t __stdcall wpn_media_resume_paused(void)
     return result;
 }
 
+int32_t __stdcall wpn_media_playing(void)
+{
+    AcquireSRWLockExclusive(&g_mediaLock);
+    int32_t result;
+    try {
+        result = count_playing(media_manager().GetSessions());
+    } catch (...) {
+        result = winrt::to_hresult();
+    }
+    ReleaseSRWLockExclusive(&g_mediaLock);
+    return result;
+}
+
 void __stdcall wpn_media_forget(void)
 {
     AcquireSRWLockExclusive(&g_mediaLock);

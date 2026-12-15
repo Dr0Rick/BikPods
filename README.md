@@ -6,6 +6,7 @@ BikPods is a modified version of [WPods](https://github.com/FPNDev/wpods) 0.4.5 
 
 - Its own name, icon, installer, service, settings folder and registry keys.
 - Automatic updates are off, because they would install WPods over it. New versions are built from source.
+- **Switching with an iPhone (experimental, off by default):** the AirPods follow the sound between this PC and an iPhone. While it is on, this PC identifies itself to the AirPods as an Apple device. How this works was found by the [LibrePods](https://github.com/kavishdevar/librepods) project (GPL-3.0).
 - The donation link is gone. To support the original author, visit [WPods](https://github.com/FPNDev/wpods#support-wpods).
 
 **Only one of BikPods and WPods can be installed at a time**: both take over the Bluetooth adapter.

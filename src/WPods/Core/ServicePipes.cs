@@ -37,6 +37,7 @@ internal static partial class ServicePipes
     public const byte UpdateNowMessage = 0x25;
     public const byte AppStartedMessage = 0x26;
     public const byte SetHdVoiceMessage = 0x27;
+    public const byte SetAutoSwitchMessage = 0x28;
 
     private const int ErrorInvalidData = 13;
     private const int ErrorBrokenPipe = 109;

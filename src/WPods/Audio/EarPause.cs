@@ -267,6 +267,39 @@ public sealed partial class EarPause
         _ => $"error 0x{resumed:X8}",
     };
 
+    /// <summary>
+    /// The other device took the AirPods: pauses everything that plays here, for good (no resume on ear detection).
+    /// Looks again twice, as a browser shows its next playing tab only after the first one is paused. Blocks for about
+    /// a second; <paramref name="stop"/> ends it early. Returns the number of sessions paused.
+    /// </summary>
+    internal static int PauseForOtherDevice(Func<bool> stop)
+    {
+        int total = 0;
+        foreach (int wait in (ReadOnlySpan<int>)[0, 400, 600])
+        {
+            Thread.Sleep(wait);
+            if (stop())
+            {
+                break;
+            }
+            int paused = wpn_media_pause_all();
+            if (paused < 0)
+            {
+                Log.Warn("switch", $"pausing failed: 0x{paused:X8}");
+                continue;
+            }
+            total += paused;
+        }
+        wpn_media_forget();
+        return total;
+    }
+
+    /// <summary>A player with media controls (browser video, music app) plays on this PC.</summary>
+    internal static bool MediaPlaying() => wpn_media_playing() > 0;
+
+    [LibraryImport("wpods_native.dll")]
+    private static partial int wpn_media_playing();
+
     [LibraryImport("wpods_native.dll")]
     private static partial int wpn_media_pause_all();
 

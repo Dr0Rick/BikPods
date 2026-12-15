@@ -425,7 +425,8 @@ internal sealed class RadioLink : IDisposable
                 Log.Warn("radio", $"own ACL packet not sent, Win32 error {error}");
                 return true;
             }
-            if (fragment.Length >= 8 && BinaryPrimitives.ReadUInt16LittleEndian(fragment.AsSpan(6)) == 0x0001)
+            // Echo requests (0x08) go out several times a second while the stream is held.
+            if (fragment.Length >= 9 && BinaryPrimitives.ReadUInt16LittleEndian(fragment.AsSpan(6)) == 0x0001 && fragment[8] != 0x08)
             {
                 Log.Info("radio", $"own signaling packet written: {Convert.ToHexString(fragment)} ({got} bytes)");
             }
@@ -463,6 +464,10 @@ internal sealed class RadioLink : IDisposable
         else
         {
             bool acl = pipe == _aclOut;
+            if (acl)
+            {
+                _hci.RewriteWindowsAcl(u.Data);
+            }
             if (acl && _hci.FilterWindowsAcl(u.Data))
             {
                 // Held A2DP media or an AVDTP command answered by the proxy: completed as if sent.

@@ -39,6 +39,8 @@ namespace WPods.Service;
 ///     0x26 = app started (a downloaded update installs then).
 ///   app -> service: 0x27 + u64 address + u8 (1 on, 0 off) = HD voice for that pair (kept across restarts). With it on
 ///     and Windows' Hands-Free off for the pair, the service runs Hands-Free itself instead of declining it.
+///   app -> service: 0x28 + u8 (1 on, 0 off) = switching between this PC and an iPhone (kept across restarts).
+///   any client -> service: 0x29 + u8 seconds (1..30) = self-test: the stream is held that long, as if an iPhone played.
 /// </summary>
 internal static class Protocol
 {
@@ -68,6 +70,8 @@ internal static class Protocol
     public const byte UpdateNow = 0x25;
     public const byte AppStarted = 0x26;
     public const byte SetHdVoice = 0x27;
+    public const byte SetAutoSwitch = 0x28;
+    public const byte TestTakeOver = 0x29;
 
     public const int MaxAapPacket = 1691;
     public const int MaxPcm = 65536;

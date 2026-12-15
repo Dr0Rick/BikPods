@@ -276,7 +276,11 @@ internal sealed partial class HciProxy
             {
                 if (OnEventLocked(_event[.._eventHave]) is { } keep)
                 {
+                    // Its end matters as soon as events of the proxy's own wait in the queue too: two events in one
+                    // transfer, and Windows loses the second (a lost packet report is a controller buffer it never
+                    // uses again).
                     _eventsOut.Add(keep);
+                    _eventsOut.End();
                 }
                 _eventHave = 0;
             }
@@ -386,13 +390,23 @@ internal sealed partial class HciProxy
                 if (head.Length >= 8)
                 {
                     ushort cid = BinaryPrimitives.ReadUInt16LittleEndian(head[6..]);
+                    // Only the bytes the PDU declares: an ACL packet may carry more, which DeliverPduLocked never sees.
+                    int declared = BinaryPrimitives.ReadUInt16LittleEndian(head[4..]);
+                    ReadOnlySpan<byte> start = head[8..Math.Min(head.Length, 8 + declared)];
+                    // AVDTP commands and answers handled here are a few bytes long: one that is not complete in these
+                    // first bytes is Windows'.
+                    bool whole = start.Length == declared;
                     link.InboundOurs = (link.Aap is { } ch && cid == ch.LocalCid) || (link.Decline is { } decline && cid == decline.LocalCid)
                         || (cid == 0x0001 && SignalingIsOursLocked(link, head[8..]))
                         || (cid == 0x0001 && (link.Aap is not null || link.Decline is not null || link.Ids.Count > 0) && HasSeveralCommands(head))
-                        || IsOwnAvdtpAnswer(link, cid, head[8..]);
+                        || (whole && (IsOwnAvdtpAnswer(link, cid, start) || IsSuspendForOther(link, cid, start)));
                     if (cid == 0x0001 && !link.InboundOurs)
                     {
                         NoteInboundSignalingLocked(link, head[8..]);
+                    }
+                    if (link.Avdtp is { } stream && cid == stream.SignalLocal)
+                    {
+                        LogAvdtp(link, "AirPods", start);
                     }
                     if (cid == 0x0001 && !link.InboundOurs && link.Ids.Count > 0 && head.Length >= 10)
                     {
@@ -744,6 +758,7 @@ internal sealed partial class HciProxy
                 link.MicChangedAt = Environment.TickCount64;
             }
             SendL2capLocked(link, ch.RemoteCid, packet);
+            NoteOwnershipRequestLocked(link, packet);
             return true;
         }
     }
@@ -840,6 +855,7 @@ internal sealed partial class HciProxy
             }
             Log.Info("aap", $"{ch.Link.Address:X12}: channel 0x{ch.LocalCid:X4} closed by the app");
             DropLocked(ch);
+            EndSharedLocked(ch.Link, "the AAP channel closed");
             ch.End(0);
         }
     }
@@ -1218,6 +1234,11 @@ internal sealed partial class HciProxy
         }
         byte code = sig[0];
         byte id = sig[1];
+        if (code == 0x09 || (code == 0x01 && id == link.EchoId))
+        {
+            // The answer to an echo request of ours, also a late one for an earlier request (ids from 0xC0 are ours).
+            return link.EchoId >= 0 && id >= 0xC0;
+        }
         if (code is 0x01 or 0x03 or 0x05 or 0x07)
         {
             // Windows' identifiers reach our range too: a response is ours only if it answers our request kind with that
@@ -1338,6 +1359,7 @@ internal sealed partial class HciProxy
                 }
             }
             ch.Deliver(pdu[4..]);
+            OnSharedMessageLocked(link, pdu.AsSpan(4));
         }
         else if (link.Decline is { } decline && cid == decline.LocalCid)
         {
@@ -1345,7 +1367,25 @@ internal sealed partial class HciProxy
         }
         else if (link.Avdtp is { } avdtp && cid == avdtp.SignalLocal)
         {
-            OnOwnAvdtpAnswerLocked(link, pdu.AsSpan(4));
+            if (IsSuspendForOther(link, cid, pdu.AsSpan(4)))
+            {
+                OnSuspendForOtherLocked(link, pdu.AsSpan(4));
+            }
+            else if (IsOwnAvdtpAnswer(link, cid, pdu.AsSpan(4)))
+            {
+                OnOwnAvdtpAnswerLocked(link, pdu.AsSpan(4));
+            }
+            else
+            {
+                // No longer ours since its first bytes arrived (switching turned off meanwhile): Windows answers it.
+                // At most 16 bytes long (see `whole` in DecideAclLocked).
+                var frame = new byte[4 + pdu.Length];
+                BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort)(link.Handle | (0b10 << 12)));
+                BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(2), checked((ushort)pdu.Length));
+                pdu.CopyTo(frame, 4);
+                _aclOut.Add(frame);
+                _aclOut.End();
+            }
         }
         else
         {
@@ -1360,6 +1400,10 @@ internal sealed partial class HciProxy
         byte id = sig[1];
         ReadOnlySpan<byte> d = sig[4..];
         AapChannel? ch = link.Aap;
+        if (code == 0x09 || (code == 0x01 && id == link.EchoId))
+        {
+            return;
+        }
         Log.Info("aap", $"{link.Address:X12}: signaling 0x{code:X2} id 0x{id:X2} {Convert.ToHexString(d[..Math.Min(d.Length, 12)])}");
         switch (code)
         {
@@ -1400,6 +1444,7 @@ internal sealed partial class HciProxy
                     {
                         Log.Warn("aap", $"{link.Address:X12}: connection refused, result {result}");
                         DropLocked(ch);
+                        EndSharedLocked(ch.Link, "the AAP channel closed");
                         ch.End(Protocol.ErrorRefused);
                         return;
                     }
@@ -1452,6 +1497,7 @@ internal sealed partial class HciProxy
                         Log.Warn("aap", $"{link.Address:X12}: configuration refused, result {result}");
                         SignalLocked(link, null, 0x06, Cids(ch.RemoteCid, ch.LocalCid));
                         DropLocked(ch);
+                        EndSharedLocked(ch.Link, "the AAP channel closed");
                         ch.End(Protocol.ErrorRefused);
                         return;
                     }
@@ -1469,6 +1515,7 @@ internal sealed partial class HciProxy
                 SendCommandLocked(link, 0x07, id, Cids(ch.LocalCid, ch.RemoteCid));
                 Log.Info("aap", $"{link.Address:X12}: channel closed by the AirPods");
                 DropLocked(ch);
+                EndSharedLocked(ch.Link, "the AAP channel closed");
                 ch.End(0);
                 break;
             case 0x07:
@@ -1487,6 +1534,7 @@ internal sealed partial class HciProxy
                     {
                         Log.Warn("aap", $"{link.Address:X12}: command rejected");
                         DropLocked(ch);
+                        EndSharedLocked(ch.Link, "the AAP channel closed");
                         ch.End(Protocol.ErrorRefused);
                     }
                     else if (IsDeclineRequest(link, rejected, out HandsFreeDecline? decline))
@@ -1547,10 +1595,10 @@ internal sealed partial class HciProxy
             Log.Info("hfp", $"{link.Address:X12}: Hands-Free is off in Windows, but no cached Hands-Free channel: not declined");
             return;
         }
-        bool hd = HdVoiceOn(link.Address);
-        link.Decline = new HandsFreeDecline(NextCidLocked(), channel) { Gateway = hd ? new HandsFreeAg() : null };
-        Log.Info("hfp", hd
-            ? $"{link.Address:X12}: HD voice: running Hands-Free on RFCOMM channel {channel} once encrypted"
+        bool gateway = GatewayWanted(link.Address);
+        link.Decline = new HandsFreeDecline(NextCidLocked(), channel) { Gateway = gateway ? new HandsFreeAg() : null };
+        Log.Info("hfp", gateway
+            ? $"{link.Address:X12}: {(HdVoiceOn(link.Address) ? "HD voice" : "shared with another device")}: running Hands-Free on RFCOMM channel {channel} once encrypted"
             : $"{link.Address:X12}: Hands-Free is off in Windows: declining it on RFCOMM channel {channel} once encrypted");
     }
 
@@ -1880,6 +1928,18 @@ internal sealed partial class HciProxy
         public bool A2dpHeld;
         /// <summary>The hold only restarts the stream after the AirPods' mic stopped: released once SUSPEND is done.</summary>
         public bool A2dpRestart;
+        /// <summary>Another device is connected to the AirPods too, and the stream is held because it plays.</summary>
+        public bool Shared;
+        public bool HeldForOther;
+        /// <summary>Counts those holds, so a delayed check acts only for the one it was started for.</summary>
+        public int HoldId;
+        /// <summary>The AirPods play the other device, or this PC, now.</summary>
+        public bool OtherPlays;
+        public bool PlaysHere;
+        /// <summary>Our last echo request (-1 = none yet), and when the next one may go out (see NudgeLocked).</summary>
+        public int EchoId = -1;
+        public long EchoNotBefore;
+        public bool EchoPlanned;
         public bool DroppingPdu;
         public byte NextId = 0xC0;
         public readonly Dictionary<byte, Request> Ids = [];

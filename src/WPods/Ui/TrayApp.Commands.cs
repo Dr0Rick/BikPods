@@ -179,6 +179,9 @@ internal sealed partial class TrayApp
                     SendStartupPref();
                 }
                 break;
+            case "setAutoSwitch" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                SetAutoSwitch(m.Value.GetBoolean());
+                break;
             case "setLanguage" when m.Code is not null:
                 SetLanguage(m.Code);
                 break;
@@ -304,7 +307,7 @@ internal sealed partial class TrayApp
         }
     }
 
-    // ---- Connect / disconnect (only user clicks may page the AirPods) ----
+    // ---- Connect / disconnect (only user clicks, and sound here with AutoSwitch on, may page the AirPods) ----
 
     private async void Connect(ulong address)
     {
@@ -461,6 +464,10 @@ internal sealed partial class TrayApp
     {
         if (_connections.Session?.Address == address)
         {
+            lock (_switchLock)
+            {
+                _releasedByUser = !reconnect;
+            }
             await _mic.StopStreamAsync();
             bool ok = await _connections.DisconnectAsync();
             Log.Info("ui", $"disconnect {Mac.Format(address)}: {ok}, reconnect={reconnect}");

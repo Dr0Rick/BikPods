@@ -140,6 +140,7 @@ internal sealed partial class TrayApp : ApplicationContext
         _tray = new NotifyIcon();
         _tray.MouseClick += OnTrayClick;
 
+        StartAutoSwitch();
         connections.Attached += OnAttached;
         connections.Detached += OnDetached;
         connections.DevicesChanged += () => MarkDirty(Dirty.Devices);
@@ -905,6 +906,7 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         Log.Info("ui", "exit requested");
         _exiting = true;
+        _meterTimer?.Dispose();
         DestroyPopup();
         DestroyOsd();
         DestroyMain();

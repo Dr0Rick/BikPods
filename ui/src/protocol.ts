@@ -255,6 +255,7 @@ type MainInit = { type: 'init' } & Labels &
     language: string;
     windowsLanguageName: string;
     startup: boolean;
+    autoSwitch: boolean;
     firstRun: boolean;
     adapterUnsupported: boolean;
     restartPending: boolean;
@@ -315,6 +316,7 @@ export type MainToHost =
         | 'setHearingAid'
         | 'setAccent'
         | 'setStartup'
+        | 'setAutoSwitch'
         | 'setAutoUpdate'
         | 'setMixerEnabled'
         | 'setHotkeySounds'

@@ -514,6 +514,29 @@ internal static unsafe partial class Native
     [LibraryImport("BluetoothApis.dll", SetLastError = true)]
     private static partial nint BluetoothFindFirstRadio(in uint parameters, out nint radio);
 
+    [LibraryImport("BluetoothApis.dll")]
+    private static partial uint BluetoothGetRadioInfo(nint radio, byte* info);
+
+    /// <summary>This PC's own Bluetooth address; 0 without a radio.</summary>
+    public static ulong GetRadioAddress()
+    {
+        // BLUETOOTH_RADIO_INFO: size (4 + 4 padding), address (8), name (248 characters), class, versions.
+        const int size = 520;
+        uint parameters = sizeof(uint);
+        nint find = BluetoothFindFirstRadio(parameters, out nint radio);
+        if (find == 0)
+        {
+            return 0;
+        }
+        BluetoothFindRadioClose(find);
+        byte* info = stackalloc byte[size];
+        new Span<byte>(info, size).Clear();
+        *(uint*)info = size;
+        uint error = BluetoothGetRadioInfo(radio, info);
+        CloseHandle(radio);
+        return error == ErrorSuccess ? *(ulong*)(info + 8) : 0;
+    }
+
     [LibraryImport("BluetoothApis.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool BluetoothFindNextRadio(nint find, out nint radio);

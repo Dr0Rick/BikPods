@@ -92,6 +92,15 @@ public sealed class NearbyService : IDisposable
         }
     }
 
+    /// <summary>A pair connected to another device, from its last advert: a bud is in an ear, it is in a call.</summary>
+    public (bool InEar, bool InCall) Elsewhere(ulong address)
+    {
+        lock (_lock)
+        {
+            return _pairs.TryGetValue(address, out Pair? pair) && pair.Nearby ? (pair.InEar, pair.Activity is 6 or 7) : default;
+        }
+    }
+
     public unsafe void Start()
     {
         Log.Info("nearby", "start");
@@ -443,6 +452,14 @@ public sealed class NearbyService : IDisposable
             Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.LidOpen ? "open" : "closed")}, bud in case={budInCase}, linkUp={pair.LinkUp}");
         }
         pair.BudInCase = budInCase;
+        bool inEar = Proximity.IsInEar(data);
+        byte activity = Proximity.Activity(data);
+        if (inEar != pair.InEar || activity != pair.Activity)
+        {
+            Log.Info("nearby", $"{Mac.Format(pair.Address)} in ear={inEar}, activity={activity}, linkUp={pair.LinkUp}");
+        }
+        pair.InEar = inEar;
+        pair.Activity = activity;
         pair.InClosedCase = !pair.LidOpen && Proximity.AreBothInCase(data);
         if (pair.Offer is { } offer)
         {
@@ -686,6 +703,9 @@ public sealed class NearbyService : IDisposable
         public bool BudInCase { get; set; }
         /// <summary>Last advert: lid closed with both buds in the case (the case sends a short burst, then goes silent).</summary>
         public bool InClosedCase { get; set; }
+        /// <summary>Last advert: a bud is in an ear, and what the AirPods do (see <see cref="Proximity.Activity"/>).</summary>
+        public bool InEar { get; set; }
+        public byte Activity { get; set; }
         public long LastSeen { get; set; }
         public int Generation { get; set; }
         public NearbyOffer? Offer { get; set; }

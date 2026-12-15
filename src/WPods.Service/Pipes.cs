@@ -377,6 +377,12 @@ internal sealed class StatusPipeServer(Engine engine)
                     case Protocol.SetHdVoice when n >= 10:
                         engine.SetHdVoice(BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(1)), buffer[9] != 0);
                         break;
+                    case Protocol.SetAutoSwitch when n >= 2:
+                        engine.SetAutoSwitch(buffer[1] != 0);
+                        break;
+                    case Protocol.TestTakeOver when n >= 2 && buffer[1] is >= 1 and <= 30:
+                        _ = engine.SimulateTakeOverAsync(TimeSpan.FromSeconds(buffer[1]));
+                        break;
                 }
             }
         }

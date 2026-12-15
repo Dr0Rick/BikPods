@@ -56,6 +56,7 @@ internal sealed class Engine
     public Engine()
     {
         _hci.HdVoiceOn = HdVoiceOn;
+        _hci.AppleIdentity = AutoSwitchOn;
         // Not on the event pipe thread: a detach runs usbip.exe.
         _hci.AclChanged += address => ThreadPool.QueueUserWorkItem(_ => OnAclChanged(address));
         _status = new StatusPipeServer(this);
@@ -463,6 +464,25 @@ internal sealed class Engine
         return key?.GetValue($"{address:X12}") is 1;
     }
 
+
+    /// <summary>Switching between this PC and an iPhone (experimental) is on.</summary>
+    public static bool AutoSwitchOn => Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("AutoSwitch") is 1;
+
+    public Task SimulateTakeOverAsync(TimeSpan hold) => _hci.SimulateTakeOverAsync(hold);
+
+    public void SetAutoSwitch(bool on)
+    {
+        if (AutoSwitchOn == on)
+        {
+            return;
+        }
+        using (RegistryKey key = Registry.LocalMachine.CreateSubKey(RadioDriver.StateKey))
+        {
+            key.SetValue("AutoSwitch", on ? 1 : 0, RegistryValueKind.DWord);
+        }
+        _hci.AppleIdentity = on;
+        Log.Info("did", $"switching with an iPhone {(on ? "on" : "off")}; used from the AirPods' next connection on");
+    }
 
     public void SetHdVoice(ulong address, bool on)
     {

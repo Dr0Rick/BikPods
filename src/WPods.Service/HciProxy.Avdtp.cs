@@ -42,6 +42,13 @@ internal sealed partial class HciProxy
                 return false;
             }
             ForEachPacket(packets, (handle, _, _) => CompleteDroppedLocked(handle));
+            ForEachPacket(packets, (handle, _, _) =>
+            {
+                if (_links.TryGetValue(handle, out Link? link) && link.HeldForOther)
+                {
+                    NudgeLocked(link);
+                }
+            });
             return true;
         }
     }
@@ -75,6 +82,15 @@ internal sealed partial class HciProxy
             link.DroppingPdu = BinaryPrimitives.ReadUInt16LittleEndian(payload) + 4 > payload.Length;
             return true;
         }
+        if (cid == a.MediaRemote)
+        {
+            a.MediaPackets++;
+            HealStreamLocked(link, a);
+        }
+        if (cid == a.SignalRemote)
+        {
+            LogAvdtp(link, "Windows", data);
+        }
         if (cid != a.SignalRemote || data.Length < 2 || (data[0] & 0x0F) != 0)
         {
             // Not a single-packet AVDTP command.
@@ -91,6 +107,13 @@ internal sealed partial class HciProxy
         {
             case AvdtpStart:
                 a.WindowsStreaming = true;
+                if (link.HeldForOther && !link.OtherPlays && link.Voice is null)
+                {
+                    // The other device is quiet: new sound here plays at once.
+                    Log.Info("a2dp", $"{link.Address:X12}: Windows starts while the other device is quiet: stream given back");
+                    link.HeldForOther = false;
+                    link.A2dpHeld = false;
+                }
                 if (link.A2dpHeld)
                 {
                     AnswerWindowsLocked(link, a, label, signal);
@@ -185,6 +208,11 @@ internal sealed partial class HciProxy
         {
             // A new signaling channel starts a new stream session; no answer ends a restart of the old one any more.
             link.Avdtp = new AvdtpState { SignalLocal = local, SignalRemote = remote };
+            if (link.HeldForOther)
+            {
+                link.HeldForOther = false;
+                link.A2dpHeld = link.Voice is not null;
+            }
             EndA2dpRestartLocked(link);
             Log.Info("a2dp", $"{link.Address:X12}: AVDTP signaling 0x{local:X4}/0x{remote:X4}");
             return;
@@ -207,9 +235,13 @@ internal sealed partial class HciProxy
         Log.Info("a2dp", $"{link.Address:X12}: our AVDTP {(signal == AvdtpSuspend ? "SUSPEND" : "START")} {(accepted ? "accepted" : $"rejected, error 0x{(l2data.Length > 2 ? l2data[2] : 0):X2}")}");
         if (signal == AvdtpSuspend)
         {
-            a.Streaming = !accepted;
+            // Refused with "bad state" (0x31): the AirPods had stopped the stream already.
+            bool stopped = accepted || (AppleIdentity && l2data.Length > 3 && l2data[3] == 0x31);
+            a.Streaming = !stopped;
+            bool idle = a.IdleSuspend;
+            a.IdleSuspend = false;
             ContinueVoiceAfterSuspendLocked(link);
-            if (accepted && !link.A2dpHeld && a.WindowsStreaming)
+            if (accepted && !idle && !link.A2dpHeld && a.WindowsStreaming)
             {
                 // The voice link ended while our SUSPEND was on its way: Windows still plays.
                 SendOwnAvdtpLocked(link, a, AvdtpStart);
@@ -240,7 +272,8 @@ internal sealed partial class HciProxy
     // Lets the stream play again after a voice link: started again at the AirPods if Windows still plays.
     private void ReleaseA2dpLocked(Link link)
     {
-        if (!link.A2dpHeld)
+        // Held for the other device: only GiveBackA2dpLocked lets it play.
+        if (!link.A2dpHeld || link.HeldForOther)
         {
             return;
         }
@@ -278,6 +311,7 @@ internal sealed partial class HciProxy
             if (signal == AvdtpSuspend)
             {
                 a.Streaming = false;
+                a.IdleSuspend = false;
                 ContinueVoiceAfterSuspendLocked(link);
                 EndA2dpRestartLocked(link);
             }
@@ -347,6 +381,12 @@ internal sealed partial class HciProxy
         /// <summary>Windows believes it streams (its START answered, by the AirPods or here).</summary>
         public bool WindowsStreaming;
         public int LastWindowsLabel;
+        /// <summary>Windows' media packets passed on since the stream was last given back.</summary>
+        public int MediaPackets;
+        /// <summary>Environment.TickCount64 before which the stream is not started again by itself.</summary>
+        public long HealNotBefore;
+        /// <summary>Our SUSPEND went out because Windows sent no media: only its next media starts the stream again.</summary>
+        public bool IdleSuspend;
         /// <summary>Transaction label of our command waiting for its answer, -1 when none.</summary>
         public int OwnLabel = -1;
         /// <summary>Our commands sent so far, so a timeout only acts for the command it was started for.</summary>

@@ -277,6 +277,8 @@
     "windows.latencyMicHdNote": "Sound stays mono, and your AirPods may use more battery.",
     "windows.startup": "Start with Windows",
     "windows.startupDesc": "Opens in the tray when you sign in.",
+    "windows.autoSwitch": "Switch between this PC and iPhone (experimental)",
+    "windows.autoSwitchDesc": "Your AirPods follow the sound: play here or on your iPhone. They reconnect once when you change this.",
     "windows.theme": "Theme",
     "windows.themeDesc": "Auto follows your Windows app mode.",
     "windows.themeLight": "Light",
