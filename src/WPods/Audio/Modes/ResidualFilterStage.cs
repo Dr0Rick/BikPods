@@ -2,24 +2,14 @@ using WPods.Audio.Dsp;
 
 namespace WPods.Audio.Modes;
 
-/// <summary>
-/// Residual spectral post-filter (Wiener-type) for noise a model lets through while speech is present (between
-/// pitch harmonics, coarse high bands). Wraps the model stage: the noise power is tracked on the NOISY input (the model
-/// output is near silent between words, so it carries no usable noise estimate), the per-bin gain
-/// G = max(1 - a N / |Y|^2, floor) is computed from the noisy input delayed by the model latency, smoothed over time
-/// and applied to the model output. Without a model it is a plain Wiener-type suppressor on its own input.
-/// STFT 960 / 480 sqrt-Hann (50 Hz bins), adds 480 samples (10 ms) to the model latency.
-/// Noise tracking: power smoothed over about 45 ms (0.8 per hop), continuous minimum that rises at most 5 dB/s.
-/// One caller at a time, no allocation per frame.
-/// </summary>
 internal sealed class ResidualFilterStage : IMicStage
 {
     private const int FftSize = 960;
     private const int Hop = Denoiser.FrameSize;
     private const float PowerSmoothing = 0.8f;
-    private const float NoiseRisePerHop = 1.0116f; // 10^(5 dB/s * 0.01 s / 10)
+    private const float NoiseRisePerHop = 1.0116f;
     private const float PowerFloor = 1e-12f;
-    private const float SilenceLevel = 1e-6f; // about -120 dBFS
+    private const float SilenceLevel = 1e-6f;
     private const float Oversubtraction = 2f;
     private const float GainSmoothing = 0.7f;
     private static readonly float Floor = MathF.Pow(10f, -20f / 20f);
@@ -36,8 +26,6 @@ internal sealed class ResidualFilterStage : IMicStage
     private readonly float[] _gain;
     private bool _started;
 
-    /// <param name="model">Stage to post-filter (owned, disposed with this one); null = filter the input itself.</param>
-    /// <param name="modelLatencySamples">Input-to-output delay of <paramref name="model"/> in samples.</param>
     public ResidualFilterStage(IMicStage? model = null, int modelLatencySamples = 0)
     {
         _model = model;
@@ -56,13 +44,10 @@ internal sealed class ResidualFilterStage : IMicStage
         ReadOnlySpan<float> reference = frame;
         if (_model is not null)
         {
-            // Delay line: after the shift, _delay[0..Hop) is the input from _modelLatency samples ago.
             Array.Copy(_delay, Hop, _delay, 0, _modelLatency);
             frame.CopyTo(_delay.AsSpan(_modelLatency));
             reference = _delay.AsSpan(0, Hop);
         }
-        // Digital silence (stream start, delay line still empty) would pin the minimum tracker at zero: such frames
-        // keep the previous estimate and gains.
         bool track = false;
         foreach (float x in reference)
         {

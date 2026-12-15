@@ -2,21 +2,14 @@ using System.Buffers.Binary;
 
 namespace WPods.Service;
 
-/// <summary>
-/// The Device ID record (vendor, product, version) Windows gives when asked over SDP. AirPods keep two devices
-/// connected, with the audio moving between them, only when both records name Apple (found by the LibrePods project).
-/// </summary>
+// AirPods keep two devices connected only if both say they are made by Apple.
 internal static class DeviceIdentity
 {
     private const int L2capHeader = 4;
-    private const int SdpHeader = 5; // id, transaction (2), parameter length (2)
+    private const int SdpHeader = 5;
     private const ushort AppleVendor = 0x004C;
     private const ushort BluetoothSigSource = 0x0001;
 
-    /// <summary>
-    /// Puts Apple's vendor ID, product 0 and version 0 in the Device ID record of one L2CAP packet that is a complete
-    /// SDP answer. Lengths never change. False (packet untouched) for anything else.
-    /// </summary>
     public static bool Rewrite(Span<byte> l2cap, out ushort vendor)
     {
         vendor = 0;
@@ -25,7 +18,6 @@ internal static class DeviceIdentity
             return false;
         }
         Span<byte> sdp = l2cap[L2capHeader..];
-        // Service_Attribute or Service_Search_Attribute response.
         if (BinaryPrimitives.ReadUInt16LittleEndian(l2cap) != sdp.Length || sdp[0] is not (0x05 or 0x07)
             || BinaryPrimitives.ReadUInt16BigEndian(sdp[3..]) != sdp.Length - SdpHeader)
         {
@@ -52,7 +44,6 @@ internal static class DeviceIdentity
         }
     }
 
-    // The value of a uint16 attribute: 09 <id> 09 <value>; empty when absent.
     private static Span<byte> Value(Span<byte> attributes, ushort id)
     {
         int at = attributes.IndexOf([(byte)0x09, (byte)(id >> 8), (byte)id, (byte)0x09]);

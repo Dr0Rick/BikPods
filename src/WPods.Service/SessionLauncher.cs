@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Service;
 
-/// <summary>Starts a program as the user signed in to a session (the service runs as LocalSystem in session 0).</summary>
 internal static unsafe partial class SessionLauncher
 {
     public static void Start(uint session, string exe)

@@ -5,7 +5,6 @@ using WPods.Audio;
 
 namespace WPods.Core;
 
-/// <summary>Apple's mic modes, in Apple's order; <see cref="MicConfig.Models"/> picks the model each runs.</summary>
 public enum MicMode
 {
     Standard,
@@ -13,25 +12,16 @@ public enum MicMode
     WideSpectrum,
 }
 
-/// <summary>Host-side settings of one device; editable while it is disconnected.</summary>
 public sealed record HostSettings
 {
     public static readonly HostSettings Default = new();
 
     public bool DisableHandsFree { get; init; } = true;
-    /// <summary>Low audio latency: Windows' sound stream to the pair is kept running.</summary>
     public bool LowLatency { get; init; }
-    /// <summary>Low mic latency: the AirPods mic (or HD voice link) streams all the time.</summary>
     public bool LowLatencyMic { get; init; }
-    /// <summary>Saved mic mode; <see cref="MicConfig.EffectiveMode"/> gives the one that runs.</summary>
     [JsonConverter(typeof(MicModeJsonConverter))]
     public MicMode MicMode { get; init; }
-    /// <summary>Media volume during a conversation, in percent of the previous volume; clamped to 10..90 on load.</summary>
     public int DuckPercent { get; init; } = DefaultDuckPercent;
-    /// <summary>
-    /// HD voice (experimental): WPods runs Hands-Free with the pair instead of Windows and carries its mic. Applies only
-    /// where <see cref="ServiceStatus.HdVoiceAllowed"/>.
-    /// </summary>
     public bool HdVoice { get; init; }
 
     internal const int DefaultDuckPercent = 40;
@@ -39,71 +29,45 @@ public sealed record HostSettings
     internal const int MaxDuckPercent = 90;
 }
 
-/// <summary>App UI preferences (settings.json "ui"); every field is optional.</summary>
 public sealed record UiPrefs
 {
     public static readonly UiPrefs Default = new();
 
-    /// <summary>"light", "dark" or "auto".</summary>
     public string Theme { get; init; } = "auto";
     public bool UseAccent { get; init; }
-    /// <summary>"system" (Windows UI language) or a locale file's ISO code.</summary>
     public string Language { get; init; } = "system";
-    /// <summary>Main window height in DIPs.</summary>
     public double WindowHeight { get; init; } = 640;
     public bool FirstRunDone { get; init; }
-    /// <summary>The AirPods follow the sound between this PC and an iPhone (experimental).</summary>
     public bool AutoSwitch { get; init; }
-    /// <summary>Version whose "update available" note the user dismissed.</summary>
     public string? DismissedUpdate { get; init; }
-    /// <summary>The Mixer page hides unplugged endpoints (picked ones always show).</summary>
     public bool MixerHideDisconnected { get; init; }
-    /// <summary>The Mixer page hides endpoints disabled in Windows (picked ones always show).</summary>
     public bool MixerHideDisabled { get; init; }
 }
 
-/// <summary>
-/// App-wide Mixer settings (settings.json "mixer"): the picked Windows audio endpoint IDs and each endpoint's volume
-/// in percent (0..100), kept while it is not picked.
-/// </summary>
 public sealed record MixerConfig(IReadOnlySet<string> Sources, IReadOnlyDictionary<string, int> Volumes)
 {
     public const int DefaultVolume = 100;
 
     public static readonly MixerConfig Default = new(new HashSet<string>(), new Dictionary<string, int>());
 
-    /// <summary>Off: nothing plays, the picks and volumes stay.</summary>
     public bool Enabled { get; init; } = true;
 
     public int Volume(string id) => Volumes.GetValueOrDefault(id, DefaultVolume);
 }
 
-/// <summary>A global shortcut: Win32 virtual-key code and MOD_* flags (Alt 1, Ctrl 2, Shift 4, Win 8).</summary>
 public readonly record struct Shortcut(int Vk, int Mods);
 
-/// <summary>
-/// App-wide hotkeys (settings.json "hotkeys"): the shortcut per action id, null until the user first changes one (the
-/// defaults apply), and whether a hotkey's change plays a sound.
-/// </summary>
 public sealed record HotkeyConfig(IReadOnlyDictionary<string, Shortcut>? Bindings, bool Sounds)
 {
     public static readonly HotkeyConfig Default = new(null, true);
 }
 
-/// <summary>
-/// App-wide mic settings (settings.json "mic"): enabled modes (at least one), MicCatalog model id per mode and
-/// voice enhancement id (null = Off).
-/// </summary>
 public sealed record MicConfig(IReadOnlySet<MicMode> Modes, IReadOnlyDictionary<MicMode, string> Models, string? Enhancement)
 {
     public static readonly MicMode[] AllModes = Enum.GetValues<MicMode>();
 
     public static readonly MicConfig Default = new(new HashSet<MicMode>(AllModes), AllModes.ToDictionary(m => m, MicCatalog.DefaultModel), null);
 
-    /// <summary>
-    /// The mode that runs: <paramref name="saved"/> when enabled, else the next enabled one in the cycle
-    /// Voice Isolation, Standard, Wide Spectrum.
-    /// </summary>
     public MicMode EffectiveMode(MicMode saved)
     {
         MicMode mode = saved;
@@ -120,11 +84,9 @@ public sealed record MicConfig(IReadOnlySet<MicMode> Modes, IReadOnlyDictionary<
                 _ => MicMode.VoiceIsolation,
             };
         }
-        // Unreachable: at least one mode is enabled.
         return saved;
     }
 
-    /// <summary>Parses lower-camel mode names; false for none, or for an unknown or numeric name.</summary>
     public static bool TryParseModes(IReadOnlyList<string>? names, out HashSet<MicMode> modes)
     {
         modes = [];
@@ -143,21 +105,14 @@ public sealed record MicConfig(IReadOnlySet<MicMode> Modes, IReadOnlyDictionary<
         return true;
     }
 
-    /// <summary>Parses one mode name, any case; false for an unknown or numeric name.</summary>
     internal static bool TryParseMode(string? name, out MicMode mode) =>
         Enum.TryParse(name, ignoreCase: true, out mode) && Enum.IsDefined(mode) && !char.IsAsciiDigit(name[0]);
 }
 
-/// <summary>Model reported over AAP 0x1D, remembered for pairs that are not attached.</summary>
 public sealed record DeviceModel(string Number, string Name);
 
-/// <summary>
-/// Per-pair and app settings in %LOCALAPPDATA%\WPods\settings.json, proximity keys DPAPI-protected in keys.bin.
-/// Loaded once; every change is written atomically. Thread-safe.
-/// </summary>
 public sealed class SettingsStore
 {
-    /// <summary>Apple default: press and hold switches between Noise Cancellation and Transparency.</summary>
     internal const StemModes DefaultStemModes = StemModes.NoiseCancellation | StemModes.Transparency;
 
     private const int KeyRecordSize = 8 + 16 + 16;
@@ -210,16 +165,12 @@ public sealed class SettingsStore
         Log.Info("settings", $"loaded: lastUsed={(_lastUsed == 0 ? "none" : Mac.Format(_lastUsed))} devices={_devices.Count} models={_models.Count} capabilities={_capabilities.Count} keys={_keys.Count} language={_ui.Language} theme={_ui.Theme}");
     }
 
-    /// <summary>Raised on the caller's thread of <see cref="ConnectionManager.SetHostSettingsAsync"/> or of a per-model default.</summary>
     public event Action<ulong, HostSettings>? HostSettingsChanged;
 
-    /// <summary>Raised on the caller's thread of <see cref="SetMic"/>, outside the store's lock.</summary>
     public event Action<MicConfig>? MicConfigChanged;
 
-    /// <summary>settings.json exists but could not be loaded, so every setting is the default.</summary>
     public bool LoadFailed { get; private set; }
 
-    /// <summary>Last successfully attached device; 0 = none.</summary>
     public ulong LastUsed
     {
         get
@@ -279,7 +230,6 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>Stores a caller-validated config and raises <see cref="MicConfigChanged"/> even when saving throws.</summary>
     public void SetMic(MicConfig config)
     {
         try
@@ -307,7 +257,6 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>Stores a caller-validated config; it is kept in memory even when saving throws.</summary>
     public void SetMixer(MixerConfig config)
     {
         lock (_lock)
@@ -328,7 +277,6 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>Stores a caller-validated config; it is kept in memory even when saving throws.</summary>
     public void SetHotkeys(HotkeyConfig config)
     {
         lock (_lock)
@@ -350,15 +298,12 @@ public sealed class SettingsStore
 
     internal StemModes GetStemModes(ulong address) => Read(_stemModes, address, DefaultStemModes);
 
-    /// <summary>As last set by the user or reported by the device; on by default, as on Apple devices.</summary>
     internal bool GetEarDetection(ulong address) => Read(_earDetection, address, true);
 
     internal bool GetAllowOff(ulong address) => Read(_allowOff, address, false);
 
-    /// <summary>As last set by the user or reported by the device.</summary>
     internal MicSide GetMicSide(ulong address) => Read(_micSide, address, MicSide.Automatic);
 
-    /// <summary>Every capability the pair reported on any attach.</summary>
     internal DeviceCapabilities GetCapabilities(ulong address) => Read(_capabilities, address, DeviceCapabilities.None);
 
     internal PodSettings GetPodSettings(ulong address) => Read(_podSettings, address, PodSettings.None);
@@ -379,7 +324,6 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>Raises <see cref="HostSettingsChanged"/> when the settings differ from the stored ones, even when saving throws.</summary>
     internal void Set(ulong address, HostSettings settings)
     {
         bool changed = false;
@@ -405,7 +349,6 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>Like <see cref="Set"/>, but only for a pair without saved settings.</summary>
     internal void SetIfMissing(ulong address, HostSettings settings)
     {
         bool added = false;
@@ -433,11 +376,6 @@ public sealed class SettingsStore
 
     internal void SetCapabilities(ulong address, DeviceCapabilities capabilities) => Store(_capabilities, address, capabilities);
 
-    /// <summary>
-    /// Records the install date of the pair's Windows entry. A new date whose old entry is gone means the pair was
-    /// re-paired: remembered capabilities and pod settings are cleared and true is returned. A new date whose old
-    /// entry still exists belongs to another radio and is only stored.
-    /// </summary>
     internal bool SetPairingDate(ulong address, DateTime date, Func<DateTime, bool> entryExists)
     {
         lock (_lock)
@@ -465,7 +403,6 @@ public sealed class SettingsStore
 
     internal void SetPodSettings(ulong address, PodSettings settings) => Store(_podSettings, address, settings);
 
-    /// <summary>Stores a valid (<see cref="Aap.IsValidStemModes"/>) stem cycle mask.</summary>
     internal void SetStemModes(ulong address, StemModes modes) => Store(_stemModes, address, modes);
 
     internal void SetEarDetection(ulong address, bool on)
@@ -492,7 +429,6 @@ public sealed class SettingsStore
         }
     }
 
-    /// <summary>Stores keys; false when identical to the stored ones (nothing written).</summary>
     internal bool SetKeys(ulong address, ProximityKeys keys)
     {
         lock (_lock)
@@ -510,7 +446,6 @@ public sealed class SettingsStore
         }
     }
 
-    // False when value equals the stored one (nothing written).
     private bool Store<T>(Dictionary<ulong, T> map, ulong address, T value)
     {
         lock (_lock)
@@ -545,7 +480,6 @@ public sealed class SettingsStore
                 LoadFailed = true;
                 return;
             }
-            // A JSON null bypasses the nullable annotations: every collection, entry and UI string is checked here.
             UiPrefs ui = file.Ui ?? UiPrefs.Default;
             _ui = ui with { Theme = ui.Theme ?? UiPrefs.Default.Theme, Language = ui.Language ?? UiPrefs.Default.Language };
             _mic = file.Mic is { } mic ? LoadMic(mic) : MicConfig.Default;
@@ -613,7 +547,6 @@ public sealed class SettingsStore
         }
         catch (Exception e)
         {
-            // Start from defaults, never from a partial load; the next change rewrites the file.
             Log.Error("settings", "settings.json unreadable, using defaults", e);
             LoadFailed = true;
             _lastUsed = 0;
@@ -633,8 +566,6 @@ public sealed class SettingsStore
         }
     }
 
-    // Fills missing values and clamps out-of-range ones. The source-generated reader sets a missing init property
-    // to 0 instead of its default, and 0 is never a valid duck percent.
     private static HostSettings Normalize(ulong address, HostSettings settings)
     {
         if (settings.DuckPercent == 0)
@@ -650,7 +581,6 @@ public sealed class SettingsStore
         return settings;
     }
 
-    // Each field falls back on its own, so one bad value does not reset the others.
     private static MicConfig LoadMic(MicFile file)
     {
         if (!MicConfig.TryParseModes(file.Modes, out HashSet<MicMode> modes))
@@ -696,7 +626,6 @@ public sealed class SettingsStore
 
     private static string ModeName(MicMode mode) => JsonNamingPolicy.CamelCase.ConvertName(mode.ToString());
 
-    // Null entries are dropped and volumes clamped to 0..100.
     private static MixerConfig LoadMixer(MixerFile file)
     {
         var sources = new HashSet<string>();
@@ -718,7 +647,6 @@ public sealed class SettingsStore
     private static MixerFile SaveMixer(MixerConfig config) =>
         new() { Sources = [.. config.Sources], Volumes = new(config.Volumes), Enabled = config.Enabled };
 
-    // Entries with a null or out-of-range shortcut are dropped; action ids are checked where hotkeys register.
     private static HotkeyConfig LoadHotkeys(HotkeyFile file)
     {
         Dictionary<string, Shortcut>? bindings = null;
@@ -750,7 +678,6 @@ public sealed class SettingsStore
         return new HotkeyFile { Bindings = bindings, Sounds = config.Sounds };
     }
 
-    // One-time import of %UserProfile%\.wpods\device_settings.jsonl (left in place).
     private void Migrate(string legacyFile)
     {
         try
@@ -819,7 +746,6 @@ public sealed class SettingsStore
         }
     }
 
-    // keys.bin = DPAPI(record*), record = address u64 LE | IRK 16 | ENC_KEY 16.
     private void LoadKeys()
     {
         byte[]? plain;
@@ -868,7 +794,6 @@ public sealed class SettingsStore
     {
         Directory.CreateDirectory(_directory);
         string temp = path + ".tmp";
-        // Flushed before the rename: after a power loss NTFS can keep the rename but lose unflushed data.
         using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
         {
             stream.Write(data);
@@ -882,48 +807,34 @@ internal sealed class SettingsFile
 {
     public string? LastUsed { get; set; }
     public UiPrefs? Ui { get; set; }
-    /// <summary>Missing means <see cref="MicConfig.Default"/>.</summary>
     public MicFile? Mic { get; set; }
-    /// <summary>Missing means <see cref="MixerConfig.Default"/>.</summary>
     public MixerFile? Mixer { get; set; }
-    /// <summary>Missing means <see cref="HotkeyConfig.Default"/>.</summary>
     public HotkeyFile? Hotkeys { get; set; }
     public Dictionary<string, HostSettings> Devices { get; set; } = [];
     public Dictionary<string, DeviceModel> Models { get; set; } = [];
     public Dictionary<string, DeviceCapabilities> Capabilities { get; set; } = [];
     public Dictionary<string, StemModes> StemModes { get; set; } = [];
-    /// <summary>Ear detection (0x0A) per pair; missing means on.</summary>
     public Dictionary<string, bool> EarDetection { get; set; } = [];
-    /// <summary>Allow Off (0x34) per pair; missing means off.</summary>
     public Dictionary<string, bool> AllowOff { get; set; } = [];
-    /// <summary>Microphone side (0x01) per pair; missing means Automatic.</summary>
     public Dictionary<string, MicSide> MicSide { get; set; } = [];
-    /// <summary>Last seen pod-saved settings per pair, for display only.</summary>
     public Dictionary<string, PodSettings> PodSettings { get; set; } = [];
-    /// <summary>Install date (UTC) of each pair's Windows device entry, for re-pair detection.</summary>
     public Dictionary<string, DateTime> PairingDates { get; set; } = [];
 }
 
-/// <summary>settings.json "mic" as plain strings, so a bad value falls back on its own instead of failing the file.</summary>
 internal sealed class MicFile
 {
-    /// <summary>Enabled modes, lower-camel, in Apple's order.</summary>
     public List<string>? Modes { get; set; }
-    /// <summary>Model id per lower-camel mode name.</summary>
     public Dictionary<string, string>? Models { get; set; }
     public string? Enhancement { get; set; }
 }
 
-/// <summary>settings.json "mixer": picked endpoint IDs and volume (percent) per endpoint ID.</summary>
 internal sealed class MixerFile
 {
     public List<string?>? Sources { get; set; }
     public Dictionary<string, int>? Volumes { get; set; }
-    /// <summary>Missing means on.</summary>
     public bool? Enabled { get; set; }
 }
 
-/// <summary>settings.json "hotkeys": bindings missing until the user first changes one.</summary>
 internal sealed class HotkeyFile
 {
     public Dictionary<string, ShortcutFile?>? Bindings { get; set; }

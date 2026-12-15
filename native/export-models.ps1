@@ -1,9 +1,4 @@
-# Exports the ONNX model that has no ONNX download (script in native\export\) into .build\native\bin\models. The
-# export runs only when its output is missing. Downloads are pinned and SHA-256 checked into
-# .build\native\src\export\<name>\dl, and the script runs with Python 3.11 in a pinned venv under .build\native\:
-#   venv-export: onnx + onnxruntime set (NSNet2)
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 downloads many times slower while drawing the progress bar.
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
@@ -12,14 +7,11 @@ $models = "$native\bin\models"
 $scripts = "$PSScriptRoot\export"
 New-Item -ItemType Directory -Force $models | Out-Null
 
-# NSNet2 48 kHz (Microsoft DNS-Challenge baseline; weights CC BY 4.0, code MIT): streaming graph surgery.
 if (-not (Test-Path "$models\nsnet2_48k.onnx")) {
     $dir = "$native\src\export\nsnet2"
     $name = 'nsnet2-20ms-48k-baseline.onnx'
     Get-Pinned "https://raw.githubusercontent.com/microsoft/DNS-Challenge/5582dcf5ba43155621de72a035eb54a7d233af14/NSNet2-baseline/$name" "$dir\dl\$name" 'E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453'
 
-    # The venv is created once with exactly the packages of the requirements file (every package with version and
-    # SHA-256, pip --require-hashes --no-deps, so nothing floats).
     $requirements = "$PSScriptRoot\requirements-export.txt"
     $venv = "$native\venv-export"
     $python = "$venv\Scripts\python.exe"

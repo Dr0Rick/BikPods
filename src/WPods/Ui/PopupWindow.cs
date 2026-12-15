@@ -1,9 +1,5 @@
 namespace WPods.Ui;
 
-/// <summary>
-/// The nearby popup and the hotkey notification: a topmost tool window that never activates on show or click (only
-/// Win+Shift+A activates the popup), no frame, DWM round corners and shadow. The host sizes and places it.
-/// </summary>
 internal sealed class PopupWindow : Form
 {
     public const int WidthDip = 320;
@@ -25,10 +21,8 @@ internal sealed class PopupWindow : Form
 
     public WebPane Pane { get; }
 
-    /// <summary>The window moved to a monitor with another DPI; the host places it again.</summary>
     public event Action? ScaleChanged;
 
-    /// <summary>Alt+F4 or an outside WM_CLOSE: the app hides the window instead.</summary>
     public event Action? CloseRequested;
 
     protected override bool ShowWithoutActivation => true;
@@ -38,7 +32,6 @@ internal sealed class PopupWindow : Form
         get
         {
             CreateParams cp = base.CreateParams;
-            // A thick frame (removed again by WM_NCCALCSIZE) is what gives the window its DWM shadow.
             cp.Style |= NativeUi.WsThickFrame;
             cp.ExStyle |= NativeUi.WsExNoActivate | NativeUi.WsExToolWindow | NativeUi.WsExTopmost;
             return cp;

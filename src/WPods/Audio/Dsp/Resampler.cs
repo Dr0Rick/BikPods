@@ -3,11 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Audio.Dsp;
 
-/// <summary>
-/// Linear-phase low-pass shared by <see cref="Downsampler48To16"/> and <see cref="Upsampler16To48"/>: Kaiser-windowed
-/// sinc at 48 kHz, 6 * 45 + 1 = 271 taps (delay 135 samples at 48 kHz = 45 at 16 kHz), cutoff 7.5 kHz, Kaiser beta
-/// 8.96 (about 90 dB stopband): passband to about 7 kHz, stopband from about 8 kHz.
-/// </summary>
 internal static class Resampler
 {
     public const int Factor = 3;
@@ -19,10 +14,8 @@ internal static class Resampler
     private const double SampleRate = 48000;
     private const double KaiserBeta = 8.96;
 
-    /// <summary>Filter taps with DC gain 1 (symmetric, so also its own reverse).</summary>
     public static readonly float[] Filter = Design();
 
-    /// <summary>Dot product of two equal-length spans (SIMD).</summary>
     public static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         var va = MemoryMarshal.Cast<float, Vector<float>>(a);
@@ -77,14 +70,8 @@ internal static class Resampler
     }
 }
 
-/// <summary>
-/// Streaming 48 kHz to 16 kHz decimator (mono float): filter with <see cref="Resampler.Filter"/>, keep every third
-/// sample. Input length a multiple of 3 up to 480 (one 10 ms frame), output one third of it.
-/// Delay <see cref="LatencySamples"/> = 45 samples at 16 kHz (2.8125 ms). No allocation per call; one caller at a time.
-/// </summary>
 internal sealed class Downsampler48To16
 {
-    /// <summary>Output delay in 16 kHz samples.</summary>
     public const int LatencySamples = Resampler.HalfOrder16k;
 
     private const int History = Resampler.Taps - 1;
@@ -108,14 +95,8 @@ internal sealed class Downsampler48To16
     }
 }
 
-/// <summary>
-/// Streaming 16 kHz to 48 kHz interpolator (mono float): polyphase form of zero-stuffing by 3 and filtering with
-/// <see cref="Resampler.Filter"/> (gain 3). Input length up to 160 (one 10 ms frame), output three times it.
-/// Delay <see cref="LatencySamples"/> = 135 samples at 48 kHz (2.8125 ms). No allocation per call; one caller at a time.
-/// </summary>
 internal sealed class Upsampler16To48
 {
-    /// <summary>Output delay in 48 kHz samples.</summary>
     public const int LatencySamples = Resampler.HalfOrder16k * Resampler.Factor;
 
     private const int PhaseTaps = (Resampler.Taps + Resampler.Factor - 1) / Resampler.Factor;
@@ -145,10 +126,6 @@ internal sealed class Upsampler16To48
         _buffer.AsSpan(count, History).CopyTo(_buffer);
     }
 
-    /// <summary>
-    /// y[3n + r] = 3 sum_k h[3k + r] x[n - k]; stored reversed (oldest input first) so each output is one dot
-    /// product with the history window ending at x[n].
-    /// </summary>
     private static float[][] BuildPhases()
     {
         var phases = new float[Resampler.Factor][];

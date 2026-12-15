@@ -1,5 +1,3 @@
-/* Legal page and the one-line footer that links to it. The host opens the license and notices from the exe folder in
-   the default text viewer. */
 import { post } from '../host';
 import type { LabelKey } from '../i18n';
 import { Icon } from '../icons';

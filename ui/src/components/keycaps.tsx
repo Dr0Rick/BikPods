@@ -1,5 +1,3 @@
-/* Keycaps for Windows virtual-key codes and MOD_* flags. Win, Shift, Enter, Backspace and the arrows show their
-   symbols; punctuation keys show the character the host (or the key event) reports for the current layout. */
 import { t, type LabelKey } from '../i18n';
 import { Icon, type IconName } from '../icons';
 
@@ -40,7 +38,6 @@ export const isPunctuation = (vk: number): boolean =>
 
 const plain = (text: string): Cap => ({ label: text, icon: null, text });
 
-/** The main key's cap; null for keys a hotkey can't use (modifiers, Esc, media keys and the like). */
 export const keyCap = (vk: number, char: string | null): Cap | null => {
   if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5a)) {
     return plain(String.fromCodePoint(vk));
@@ -61,11 +58,9 @@ export const keyCap = (vk: number, char: string | null): Cap | null => {
     return { label, icon: named.icon, text: named.icon ? null : label };
   }
 
-  // A dead key reports no character while recording; the host's reply brings it.
   return isPunctuation(vk) ? plain(char ?? '?') : null;
 };
 
-/** Modifier caps in Windows' order: Win, Ctrl, Alt, Shift. */
 export const modCaps = (mods: number): Cap[] => {
   const caps: Cap[] = [];
   if (mods & MOD_WIN) {
@@ -100,7 +95,6 @@ export const renderCaps = (el: HTMLElement, caps: Cap[]): void => {
   el.replaceChildren(...caps.map((cap) => Key(cap)));
 };
 
-/** "Win + Alt + N", for screen readers. */
 export const capsLabel = (caps: Cap[]): string => {
   let label = '';
   for (const cap of caps) {

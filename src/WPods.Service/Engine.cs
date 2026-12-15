@@ -4,19 +4,13 @@ using Microsoft.Win32;
 
 namespace WPods.Service;
 
-/// <summary>
-/// Binds the Bluetooth adapter to WinUSB, serves it and the WPods mic to usbip-win2, and restarts when the radio is lost.
-/// Guard: 3 failed takeovers within 10 minutes give the adapter back to its native driver until the app asks to retry.
-/// </summary>
 internal sealed class Engine
 {
     private static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan HealthySession = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan VirtualAdapterCheck = TimeSpan.FromSeconds(30);
-    // After a wake: how long the adapter is watched for lost state, and how long a command may wait for its answer.
     private static readonly TimeSpan ResumeWatch = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan UnansweredLimit = TimeSpan.FromSeconds(3);
-    // Bluetooth company ID of Realtek Semiconductor.
     private const ushort RealtekManufacturer = 0x005D;
 
     private readonly HciProxy _hci = new();
@@ -24,7 +18,6 @@ internal sealed class Engine
     private readonly ManualResetEventSlim _retry = new();
     private readonly ManualResetEventSlim _running = new();
     private readonly Lock _lock = new();
-    // Serializes the driver switches of a takeover and of RestoreUnused.
     private readonly Lock _bindLock = new();
     private Timer? _unusedTimer;
     private readonly StatusPipeServer _status;
@@ -46,18 +39,15 @@ internal sealed class Engine
     private volatile bool _virtualAdapterFailed;
     private RadioLink? _link;
     private IDisposable? _removedWatch;
-    // Real adapter resets requested by the vendor driver, oldest first.
     private readonly Queue<DateTime> _adapterResets = new();
     private const int MaxAdapterResets = 3;
     private static readonly TimeSpan AdapterResetWindow = TimeSpan.FromHours(24);
-    // Hd: the mic carries HD voice (a model without the stereo mic), named "HD" instead of "A2DP".
     private (ulong Address, string Name, bool Hd)? _micWanted;
 
     public Engine()
     {
         _hci.HdVoiceOn = HdVoiceOn;
         _hci.AppleIdentity = AutoSwitchOn;
-        // Not on the event pipe thread: a detach runs usbip.exe.
         _hci.AclChanged += address => ThreadPool.QueueUserWorkItem(_ => OnAclChanged(address));
         _status = new StatusPipeServer(this);
         _micPipe = new MicPipeServer(this);
@@ -97,7 +87,6 @@ internal sealed class Engine
         }
     }
 
-    /// <summary>Set by uninstall before it stops the service: the stop then also forgets the virtual devices.</summary>
     public static bool Uninstalling
     {
         get => Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("Uninstalling") is int v && v == 1;
@@ -108,7 +97,6 @@ internal sealed class Engine
         }
     }
 
-    /// <summary>Set by Setup after installing usbip-win2, which needs a restart; cleared when the service starts.</summary>
     public static bool WaitsForRestart
     {
         get => Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("WaitsForRestart") is int v && v == 1;
@@ -119,10 +107,6 @@ internal sealed class Engine
         }
     }
 
-    /// <summary>
-    /// Gives every adapter WPods bound back to its native driver. True when all are restored, or on uninstall
-    /// unplugged and marked to get it when plugged in again.
-    /// </summary>
     public static bool RestoreNative()
     {
         bool restored = RestoreOthers(keep: RadioDriver.StoredInstance);
@@ -139,13 +123,10 @@ internal sealed class Engine
             int forgotten = 0;
             foreach (string other in RadioDriver.OtherInstances(id))
             {
-                // The detach is not instant: wait until Windows has unplugged the virtual adapter.
                 for (int i = 0; i < 50 && RadioDriver.IsPresent(other); i++)
                 {
                     Thread.Sleep(100);
                 }
-                // Audio nodes only, so native audio devices get their plain names back; removing the adapter, input or
-                // LE nodes can remove pairings the native adapter shares.
                 forgotten += RadioDriver.ForgetHiddenSubtree(other, includeRoot: false, audioOnly: true);
             }
             MicDevice.ForgetAllDevnodes();
@@ -169,8 +150,6 @@ internal sealed class Engine
         }
         try
         {
-            // A re-plug starts the native driver when Windows asks for a restart (the adapter is still held), and on
-            // uninstall makes Windows set the adapter's devices up fresh from the pairing data.
             if (RadioDriver.RestoreNative(id) || Uninstalling)
             {
                 RadioDriver.CyclePort(id);
@@ -184,7 +163,6 @@ internal sealed class Engine
         }
     }
 
-    /// <summary>Restores every bound adapter except <paramref name="keep"/> still on WinUSB; false if one is not.</summary>
     private static bool RestoreOthers(string? keep)
     {
         bool restored = true;
@@ -215,8 +193,6 @@ internal sealed class Engine
         return restored;
     }
 
-    // An unplugged adapter's driver cannot be changed. On uninstall Windows is told to reinstall the native driver on
-    // re-plug; otherwise RestoreUnused gives it back once it is plugged in.
     private static bool GiveBackUnplugged(string id)
     {
         if (!RadioDriver.BoundToWinUsb(id))
@@ -236,8 +212,6 @@ internal sealed class Engine
         return false;
     }
 
-    // Gives unused adapters on WinUSB (all of them while the Guard tripped or usbip-win2 is missing) their native driver
-    // back. Skipped while the stored adapter is unplugged, as Find then picks the next adapter.
     private void RestoreUnused()
     {
         lock (_bindLock)
@@ -251,15 +225,12 @@ internal sealed class Engine
             {
                 return;
             }
-            // RunSession records the stored adapter as bound too.
             RestoreOthers(keep);
         }
     }
 
-    /// <summary>Null while an update is being installed at start.</summary>
     public Updater? Updater { get; private set; }
 
-    /// <summary>Set by "--stop" before Setup replaces the files, so an update keeps the adapter on WinUSB.</summary>
     public static bool KeepAdapterOnStop
     {
         get => Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("KeepAdapterOnStop") is int v && v == 1;
@@ -276,7 +247,6 @@ internal sealed class Engine
         WaitsForRestart = false;
         WPods.Service.Updater.ProtectDataFolder();
         _ = _status.RunAsync(_stop.Token);
-        // A downloaded update installs before any takeover; if Setup fails, the service starts as usual.
         if (WPods.Service.Updater.InstallStagedAtStart(() =>
         {
             if (!_stop.IsCancellationRequested)
@@ -294,7 +264,6 @@ internal sealed class Engine
     private void StartRunning()
     {
         Updater = new Updater(_status.BroadcastUpdate);
-        // A device removed in Settings must also lose its hidden twin on the other adapter.
         _removedWatch = RadioDriver.WatchRemovedBluetoothDevices(id =>
         {
             int forgotten = RadioDriver.ForgetTwinsOfRemoved(id);
@@ -335,10 +304,6 @@ internal sealed class Engine
         Volatile.Write(ref _suspended, true);
     }
 
-    /// <summary>
-    /// After a wake, re-plugs the virtual adapter: always for a Realtek one, else only if the adapter lost its firmware:
-    /// commands go unanswered, or it reports a hardware error or another firmware version.
-    /// </summary>
     public void OnResume()
     {
         if (!Interlocked.Exchange(ref _suspended, false))
@@ -352,8 +317,6 @@ internal sealed class Engine
         }
         if (_hci.Manufacturer == RealtekManufacturer)
         {
-            // Realtek controllers drop their firmware in sleep unless armed for remote wake, which WinUSB does not do,
-            // and still answer from ROM: Realtek's driver loads it again on a fresh virtual adapter.
             Log.Info("engine", "resumed from sleep: Realtek adapter, plugging the virtual adapter in again");
             _resumeRestart = true;
             watched.Dispose();
@@ -400,17 +363,12 @@ internal sealed class Engine
         Updater?.AppStarted();
     }
 
-    /// <summary>The app asks to take the adapter over again (after the Guard or when no adapter was found).</summary>
     public void Retry()
     {
         Log.Info("engine", "retry requested");
         _retry.Set();
     }
 
-    /// <summary>
-    /// Sets the pair the mic is for. A Windows name (not <paramref name="reported"/> by the AirPods) is used only for a
-    /// pair without a known name, so the mic's name and its Windows endpoint do not flip on every connect.
-    /// </summary>
     public void SetMic(ulong address, string name, bool reported, bool hd)
     {
         if (address == 0)
@@ -446,26 +404,21 @@ internal sealed class Engine
         }
         if (sameMic && MicCapturing)
         {
-            // A rename re-plugs the mic, so it waits until no app records from it.
             Log.Info("mic", "rename waits until the recording stops");
             return;
         }
-        // The mic thread attaches the new mic after the detach.
         DetachMic();
         _micChanged.Set();
     }
 
     private const string HdVoiceKey = RadioDriver.StateKey + @"\HdVoice";
 
-    /// <summary>HD voice (experimental) is on for the pair: the service runs Hands-Free with it itself.</summary>
     public static bool HdVoiceOn(ulong address)
     {
         using RegistryKey? key = Registry.LocalMachine.OpenSubKey(HdVoiceKey);
         return key?.GetValue($"{address:X12}") is 1;
     }
 
-
-    /// <summary>Switching between this PC and an iPhone (experimental) is on.</summary>
     public static bool AutoSwitchOn => Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("AutoSwitch") is 1;
 
     public Task SimulateTakeOverAsync(TimeSpan hold) => _hci.SimulateTakeOverAsync(hold);
@@ -505,7 +458,6 @@ internal sealed class Engine
         _hci.HdVoiceChanged(address);
     }
 
-    // The attached pair has no WPods mic (AirPods without the stereo mic stream): unplug it and forget the pair.
     private void ClearMic()
     {
         lock (_lock)
@@ -531,7 +483,6 @@ internal sealed class Engine
         return names?.GetValue(MicDevice.SerialOf(address)) as string;
     }
 
-    // Tells the app the capture state and applies a rename that waited for the recording to stop.
     private void OnCapture(MicDevice mic, bool capturing)
     {
         _micPipe.NotifyCapture(capturing);
@@ -542,7 +493,6 @@ internal sealed class Engine
         }
         if (renamed)
         {
-            // Not on the mic's own URB thread, which the detach ends.
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 DetachMic();
@@ -551,7 +501,6 @@ internal sealed class Engine
         }
     }
 
-    // The mic is plugged in only while the pair's link is up, so Windows falls back to another mic when it goes.
     private void OnAclChanged(ulong address)
     {
         bool detach;
@@ -608,14 +557,12 @@ internal sealed class Engine
         }
         if (state is not (ServiceState.Starting or ServiceState.Updating) && !_relaunched)
         {
-            // Reopens the app if it closed for an update, once the outcome is known, so it can show it.
             _relaunched = true;
             ThreadPool.QueueUserWorkItem(_ => WPods.Service.Updater.RelaunchApp());
         }
         _status.Broadcast(state, detail);
     }
 
-    // True when a retry was requested, false on timeout or stop.
     private bool WaitRetry(TimeSpan timeout)
     {
         int signaled = WaitHandle.WaitAny([_retry.WaitHandle, _stop.Token.WaitHandle], timeout);
@@ -643,7 +590,6 @@ internal sealed class Engine
             }
             if (!UsbIpServer.ClientInstalled)
             {
-                // Without usbip-win2 the adapter cannot work through WPods: give it back to Windows.
                 SetState(ServiceState.Unsupported, "usbip-missing");
                 RestoreUnused();
                 WaitRetry(TimeSpan.FromSeconds(30));
@@ -657,7 +603,6 @@ internal sealed class Engine
             }
             if (RadioDriver.IsDisabled(id))
             {
-                // Never re-enable an adapter turned off in Device Manager.
                 SetState(ServiceState.Starting, "the Bluetooth adapter is disabled in Device Manager");
                 WaitRetry(TimeSpan.FromSeconds(10));
                 continue;
@@ -667,11 +612,9 @@ internal sealed class Engine
             bool failed;
             try
             {
-                // Before every attach: installing usbip-win2 again, also while the service runs, turns the task back on.
                 UsbIpServer.SetShutdownTask(false);
                 string ended = RunSession(id);
                 Log.Info("engine", $"session ended: {ended}");
-                // A replug after resume is no failure, however short the session was.
                 failed = (DateTime.UtcNow - started < HealthySession || _virtualAdapterFailed) && !_resumeRestart;
                 _resumeRestart = false;
                 _virtualAdapterFailed = false;
@@ -706,7 +649,6 @@ internal sealed class Engine
         }
     }
 
-    // Runs one takeover until the radio or its USB/IP connection goes away; returns why it ended.
     private string RunSession(string id)
     {
         lock (_bindLock)
@@ -714,8 +656,6 @@ internal sealed class Engine
             RadioDriver.StoredInstance = id;
             RadioDriver.RememberBound(id);
         }
-        // Windows cannot restart an adapter onto WinUSB while it is open (e.g. audio playing): re-plug it in software,
-        // else retry every 5 s. Waiting never trips the Guard, and a stop ends it before any further driver switch.
         bool replugged = false;
         while (!RadioDriver.IsOnWinUsb(id) || RadioDriver.NeedsRestart(id))
         {
@@ -740,16 +680,12 @@ internal sealed class Engine
                 return "service stopping";
             }
         }
-        // Forget the native adapter's now hidden audio nodes, or Windows numbers the virtual adapter's twins
-        // ("Headphones (2- AirPods Pro)").
         int forgotten = RadioDriver.ForgetHiddenSubtree(id, includeRoot: false, audioOnly: true);
         if (forgotten > 0)
         {
             Log.Info("radio", $"forgot {forgotten} hidden audio device nodes of the adapter's native driver");
         }
         WinUsbDevice device = OpenRadioOrReplug(id);
-        // An open handle would block Windows removing the adapter (driver update, Device Manager, restart): release it
-        // and answer only once it is closed.
         var gate = new Lock();
         RadioLink? link = null;
         bool removing = false;
@@ -775,8 +711,6 @@ internal sealed class Engine
         int port;
         try
         {
-            // Forget hidden audio nodes of virtual adapters with another serial; this one's carry the audio endpoints
-            // and their settings.
             int stale = 0;
             foreach (string other in RadioDriver.OtherInstances(id))
             {
@@ -803,7 +737,6 @@ internal sealed class Engine
             }
             if (link is not { } current)
             {
-                // Windows took the adapter while it was being attached.
                 client.Dispose();
             }
             else
@@ -811,7 +744,6 @@ internal sealed class Engine
                 Volatile.Write(ref _link, current);
                 current.ResetRequested += () =>
                 {
-                    // Capped per day: a driver that keeps resetting the adapter has a problem a reset does not cure.
                     lock (_adapterResets)
                     {
                         while (_adapterResets.Count > 0 && DateTime.UtcNow - _adapterResets.Peek() > AdapterResetWindow)
@@ -827,8 +759,6 @@ internal sealed class Engine
                     }
                     ThreadPool.QueueUserWorkItem(_ =>
                     {
-                        // After the reply went out, reset the real USB port as the driver's reset would natively; the
-                        // session then restarts on the reset chip.
                         Thread.Sleep(300);
                         if (!RadioDriver.CyclePort(id))
                         {
@@ -837,8 +767,6 @@ internal sealed class Engine
                         }
                     });
                 };
-                // A virtual adapter Windows could not start leaves Bluetooth dead while the session runs: the session
-                // ends as a failed takeover, so the Guard gives the adapter back after 3.
                 using var startCheck = new Timer(_ =>
                 {
                     uint problem = RadioDriver.VirtualAdapterProblem(id, device.Serial);
@@ -849,7 +777,6 @@ internal sealed class Engine
                         current.Dispose();
                     }
                 }, null, VirtualAdapterCheck, VirtualAdapterCheck);
-                // On stop, a clean detach first, which also ends the connection.
                 using (_stop.Token.Register(() =>
                 {
                     UsbIpServer.Detach(port);
@@ -863,10 +790,7 @@ internal sealed class Engine
         }
         finally
         {
-            // Keeps a running resume watch from acting on this session.
             Volatile.Write(ref _link, null);
-            // Order matters: closing the handle releases a waiting removal; only then may the watch end, as its
-            // Dispose waits for the callback.
             lock (gate)
             {
                 link?.Dispose();
@@ -879,7 +803,6 @@ internal sealed class Engine
         DetachMic();
         if (!_stop.IsCancellationRequested)
         {
-            // usbip-win2 would otherwise keep reconnecting the broken device on its own.
             if (port != 0)
             {
                 UsbIpServer.Detach(port);
@@ -891,11 +814,8 @@ internal sealed class Engine
             : link.DeviceLost ? "radio lost" : "USB/IP connection closed";
     }
 
-    // A fresh bus id per attach: usbip-win2 keeps retrying a broken import for a while, which must never match a new one.
     private string NextBusId() => $"1-{Interlocked.Increment(ref _busIds)}";
 
-    // Windows may leave the native driver's stack half removed after the switch (seen on Intel AX211: opens fail with
-    // 433 for minutes, and giving the adapter back then needs a restart). A re-plug starts the adapter fresh on WinUSB.
     private WinUsbDevice OpenRadioOrReplug(string id)
     {
         try
@@ -909,7 +829,6 @@ internal sealed class Engine
             {
                 throw;
             }
-            // The adapter stays present until the re-plug takes it away, so that comes first (up to 3 s).
             for (int i = 0; i < 12 && !_stop.IsCancellationRequested && RadioDriver.IsPresent(id); i++)
             {
                 Thread.Sleep(250);
@@ -919,7 +838,6 @@ internal sealed class Engine
         }
     }
 
-    // Up to 15 s for the re-plugged adapter to come back on WinUSB.
     private void WaitReplugged(string id)
     {
         for (int i = 0; i < 60 && !_stop.IsCancellationRequested
@@ -929,11 +847,9 @@ internal sealed class Engine
         }
     }
 
-    // WinUSB's device interface appears a moment after the bind.
     private static WinUsbDevice OpenRadio(string id, CancellationToken stop)
     {
         string path = RadioDriver.DevicePath(id);
-        // A serial number from the real adapter's instance ID: stable for this adapter in this USB port.
         string serial = "WPODS" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id.ToUpperInvariant())), 0, 8);
         for (int i = 0; ; i++)
         {
@@ -952,7 +868,6 @@ internal sealed class Engine
         }
     }
 
-    // Keeps the mic of the wanted pair attached while the radio runs and the pair's link is up.
     private void ServeMic()
     {
         while (!_stop.IsCancellationRequested)
@@ -980,7 +895,6 @@ internal sealed class Engine
             {
                 Log.Error("mic", "attach failed", e);
             }
-            // Gives Windows a moment to remove a detached device.
             WaitHandle.WaitAny([_micChanged, _stop.Token.WaitHandle], 2000);
         }
     }
@@ -990,7 +904,6 @@ internal sealed class Engine
         var mic = new MicDevice(address, name, hd);
         using (RegistryKey names = Registry.LocalMachine.CreateSubKey(RadioDriver.StateKey + @"\MicNames"))
         {
-            // Windows keeps the name it saw first for a device; a renamed pair needs its old device nodes removed.
             if (names.GetValue(mic.Serial) is string old && old != name)
             {
                 MicDevice.ForgetDevnodes(mic.Serial);
@@ -1012,7 +925,6 @@ internal sealed class Engine
         }
         if (!current)
         {
-            // The wanted mic changed or its link went down while attaching.
             UsbIpServer.Detach(port);
             client.Dispose();
             return;
@@ -1032,7 +944,6 @@ internal sealed class Engine
             {
                 if (_micClient == client)
                 {
-                    // Ended on its own (not detached by us): still unplug it so usbip-win2 does not retry.
                     _micClient = null;
                     stalePort = _micPort;
                     _micPort = 0;

@@ -6,7 +6,6 @@ using System.Text;
 
 namespace WPods.Service;
 
-/// <summary>The service's named pipes (see <see cref="Protocol"/>): message mode, local interactive users only.</summary>
 internal static class Pipes
 {
     public static NamedPipeServerStream Create(string name, int maxInstances, int outBuffer)
@@ -19,7 +18,6 @@ internal static class Pipes
         return NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, maxInstances, PipeTransmissionMode.Message, PipeOptions.Asynchronous, 1 << 17, outBuffer, security);
     }
 
-    /// <summary>Reads one whole message into <paramref name="buffer"/>; 0 when the client closed. Throws when it does not fit.</summary>
     public static async Task<int> ReadMessageAsync(PipeStream pipe, byte[] buffer, CancellationToken cancel)
     {
         int total = 0;
@@ -40,9 +38,6 @@ internal static class Pipes
         return total;
     }
 
-    /// <summary>
-    /// Accepts clients until <paramref name="stop"/>; <paramref name="outBuffer"/> is what a write may queue before it waits.
-    /// </summary>
     public static async Task AcceptAsync(string name, int maxInstances, Func<NamedPipeServerStream, Task> serve, CancellationToken stop, int outBuffer = 1 << 17)
     {
         while (!stop.IsCancellationRequested)
@@ -54,13 +49,11 @@ internal static class Pipes
             }
             catch (IOException)
             {
-                // All instances busy (the single-instance mic pipe is in use): try again shortly.
                 await Task.Delay(1000, stop).ConfigureAwait(false);
                 continue;
             }
             catch (UnauthorizedAccessException)
             {
-                // Another program holds this pipe name with its own access rules: retry until it closes it.
                 Log.Warn("pipe", $"{name}: the pipe name is taken by another program; retrying");
                 await Task.Delay(5000, stop).ConfigureAwait(false);
                 continue;
@@ -97,11 +90,8 @@ internal static class Pipes
     }
 }
 
-/// <summary>\\.\pipe\WPods.Aap: one connection = one AAP channel to one AirPods.</summary>
 internal sealed class AapPipeServer(HciProxy hci)
 {
-    // A small outgoing buffer (~12 mic packets): an app reading slower than real time makes the writes wait, so the
-    // channel's bounded mic queue drops instead of the pipe holding seconds of audio (see AapChannel.Deliver).
     public Task RunAsync(CancellationToken stop) => Pipes.AcceptAsync(Protocol.AapPipe, NamedPipeServerStream.MaxAllowedServerInstances, p => ServeAsync(p, stop), stop, outBuffer: 4096);
 
     private async Task ServeAsync(NamedPipeServerStream pipe, CancellationToken stop)
@@ -119,12 +109,11 @@ internal sealed class AapPipeServer(HciProxy hci)
             return;
         }
         ulong address = BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(2));
-        // Reads on during the open, so an app that goes away cancels it and leaves the channel free.
         using var gone = CancellationTokenSource.CreateLinkedTokenSource(stop);
         Task<int> next = Pipes.ReadMessageAsync(pipe, buffer, stop);
         _ = next.ContinueWith(static (t, state) =>
         {
-            _ = t.Exception; // observed here: the read may end after this method returned
+            _ = t.Exception;
             if (t.IsFaulted || t.IsCanceled || t.Result == 0)
             {
                 try
@@ -156,8 +145,6 @@ internal sealed class AapPipeServer(HciProxy hci)
         {
             return;
         }
-        // Inbound packets and the end of the channel go to the app; the pipe closes after the last message. A thread of
-        // its own: on the thread pool a mic packet sometimes waited tens of ms for a worker.
         var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         new Thread(() =>
         {
@@ -171,7 +158,6 @@ internal sealed class AapPipeServer(HciProxy hci)
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
             {
-                // The app closed the pipe.
             }
             pipe.Dispose();
             written.SetResult();
@@ -198,7 +184,6 @@ internal sealed class AapPipeServer(HciProxy hci)
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidDataException or OperationCanceledException)
         {
-            // Pipe closed by either side.
         }
         finally
         {
@@ -208,7 +193,6 @@ internal sealed class AapPipeServer(HciProxy hci)
     }
 }
 
-/// <summary>\\.\pipe\WPods.Mic: the app's mic PCM and pair, and the capture state back. One client at a time.</summary>
 internal sealed class MicPipeServer(Engine engine)
 {
     private readonly Lock _lock = new();
@@ -216,7 +200,6 @@ internal sealed class MicPipeServer(Engine engine)
 
     public Task RunAsync(CancellationToken stop) => Pipes.AcceptAsync(Protocol.MicPipe, 1, p => ServeAsync(p, stop), stop);
 
-    /// <summary>Tells the connected app whether an app records from the mic.</summary>
     public void NotifyCapture(bool capturing)
     {
         lock (_lock)
@@ -236,7 +219,6 @@ internal sealed class MicPipeServer(Engine engine)
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            // The read loop sees the closed pipe.
         }
     }
 
@@ -283,7 +265,6 @@ internal sealed class MicPipeServer(Engine engine)
     }
 }
 
-/// <summary>\\.\pipe\WPods.Service: the service state and updates for the app, and the app's requests.</summary>
 internal sealed class StatusPipeServer(Engine engine)
 {
     private readonly Lock _lock = new();
@@ -334,7 +315,6 @@ internal sealed class StatusPipeServer(Engine engine)
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            // The read loop sees the closed pipe.
         }
     }
 

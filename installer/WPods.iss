@@ -1,8 +1,6 @@
-; WPods installer (Inno Setup 6). Built by ..\build.ps1, which passes /DAppVersion.
 #ifndef AppVersion
   #error AppVersion is not defined: build with build.ps1
 #endif
-; Fetched by ..\native\fetch-usbip.ps1 into ..\.build\deps.
 #define UsbipSetup "USBip-0.9.8.1-x64.exe"
 
 [Setup]
@@ -25,12 +23,9 @@ SetupIconFile=..\src\WPods\Assets\WPods.ico
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-; Restart Manager closes only the app and never restarts it (it would run elevated). The service keeps running
-; through the copy (see MoveServiceFilesAside); stopped by Restart Manager, it would leave the adapter on WinUSB.
 CloseApplications=yes
 CloseApplicationsFilter=BikPods.exe
 RestartApplications=no
-; Only NeedRestart offers a restart; a Test Mode change applies at the user's next restart.
 RestartIfNeededByRun=no
 SetupLogging=yes
 OutputDir=..\dist
@@ -41,28 +36,21 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm
 Name: startup; Description: "Start BikPods when I sign in"; Check: IsFirstInstall
 
 [InstallDelete]
-; Service files the previous update moved aside while the service used them (see MoveServiceFilesAside).
 Type: files; Name: "{app}\*.old-*"
-; Left by an older service version that rotated its log; nothing writes it any more.
 Type: files; Name: "{commonappdata}\BikPods\logs\service.1.log"
-; Folders fully owned by the app: drop files a previous version had (e.g. a removed locale would stay selectable).
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\locales"
 Type: filesandordirs; Name: "{app}\licenses"
 
 [Files]
 Source: "..\.build\publish\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Removes the drivers of WPods 0.2.x and older (updates and uninstall).
 Source: "drivers.ps1"; DestDir: "{app}\drivers"; Flags: ignoreversion
-; Extracted to {tmp} and run by PrepareToInstall, before any file is copied.
 Source: "..\.build\deps\{#UsbipSetup}"; Flags: dontcopy
-; One-time update steps, extracted to {tmp} (see RunUpdateSteps).
 Source: "low-latency.ps1"; Flags: dontcopy
 Source: "stereo-mic.ps1"; Flags: dontcopy
 
 [UninstallDelete]
 Type: files; Name: "{app}\drivers\installed.txt"
-; Updates the service downloaded.
 Type: filesandordirs; Name: "{commonappdata}\BikPods\updates"
 
 [Icons]
@@ -70,13 +58,10 @@ Name: "{autoprograms}\BikPods"; Filename: "{app}\BikPods.exe"
 Name: "{autodesktop}\BikPods"; Filename: "{app}\BikPods.exe"; Tasks: desktopicon
 
 [Run]
-; The app writes the HKCU Run value itself, as the user who started Setup (never the elevating admin).
 Filename: "{app}\BikPods.exe"; Parameters: "--register-startup"; Tasks: startup; Check: IsFirstInstall; Flags: runasoriginaluser waituntilterminated
 Filename: "{app}\BikPods.exe"; Description: "{cm:LaunchProgram,BikPods}"; Check: not FromService; Flags: postinstall runasoriginaluser nowait
 
 [UninstallRun]
-; Runs before the service and usbip-win2 are removed (usPostUninstall); the RunOnceId matches the
-; entry of WPods 0.2.x, so it runs once.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\drivers\drivers.ps1"" -Uninstall"; Flags: runhidden waituntilterminated logoutput; RunOnceId: "Drivers"
 
 [Code]
@@ -89,9 +74,7 @@ const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   UsbipSetup = '{#UsbipSetup}';
   ServiceName = 'BikPodsService';
-  // HKLM 64-bit view: TestSigningByWPods (WPods 0.2.x turned Test Mode on), UsbipInstalledByWPods.
   WPodsKey = 'SOFTWARE\BikPods';
-  // Exit code of RunMicrosoftInstaller when the file is not validly signed by Microsoft Corporation.
   NotMicrosoftSigned = 22352;
   SystemCodeIntegrityInformation = 103;
   CodeIntegrityOptionTestSign = 2;
@@ -99,7 +82,6 @@ const
   BitLockerSuspended = 10;
   BitLockerOn = 11;
   BitLockerConverting = 12;
-  // Exit code of the TestSigningConfigured script when {current} has testsigning set.
   BcdTestSigningSet = 10;
 
 type
@@ -112,41 +94,26 @@ var
   DownloadPage: TDownloadWizardPage;
   BluetoothPage: TOutputMsgWizardPage;
   AdapterChecked: Boolean;
-  // "Leave Test Mode" page and its controls; nil when the page is not needed (see NeedsLeavePage).
   LeavePage: TWizardPage;
   LeaveTestModeBox: TNewCheckBox;
   FirmwareButton: TNewButton;
   RecoveryKeyBox: TNewCheckBox;
-  // BitLocker('status') result, read once for the Leave Test Mode page.
   BitLockerStatus: Integer;
-  // {current} has testsigning set (it may only apply after the next restart).
   TestModeConfigured: Boolean;
-  // This run turned test signing off (so it is not done twice).
   TestModeTurnedOff: Boolean;
-  // Setup closes itself for the firmware restart: no "Exit Setup?" question.
   ClosingForFirmware: Boolean;
   RemoveSettings: Boolean;
   FirstInstall: Boolean;
-  // The version this run updates, '' on a first install.
   PreviousVersion: String;
-  // Uninstall: the Bluetooth adapter is back on Windows' own driver, so usbip-win2 may go.
   AdapterRestored: Boolean;
-  // Uninstall: usbip-win2 was installed by Setup but stays, so its marker must stay too.
   UsbipKept: Boolean;
-  // Uninstall: this run removed usbip-win2 (and with it the virtual adapter's device nodes).
   UsbipRemoved: Boolean;
-  // Uninstall: the service files were kept aside, so the service is removed at the end (usPostUninstall).
   ServiceKeptForLater: Boolean;
-  // BitLocker on the OS drive was suspended by this run (so only this run may resume it).
   BitLockerSuspendedByRun: Boolean;
-  // This run installed usbip-win2, which works only after a restart.
   UsbipJustInstalled: Boolean;
-  // The stamp of the service files MoveServiceFilesAside renamed ('' = none moved, or moved back).
   MovedAsideStamp: String;
-  // The files are installed (ssPostInstall reached): no rollback can take the new service files away any more.
   FilesInstalled: Boolean;
 
-// The original WPods uses the same Bluetooth adapter, so only one of the two may be installed.
 function OriginalWPodsInstalled: Boolean;
 begin
   Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\WPodsService') or
@@ -162,7 +129,6 @@ begin
     Result := False;
     Exit;
   end;
-  // Read once, before this install registers itself: an update must not touch the user's startup choice.
   FirstInstall := not RegKeyExists(HKLM64,
     'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F2D7C1E-93B4-4C0A-8A57-B1C90DE4F326}_is1');
   if not RegQueryStringValue(HKLM64,
@@ -172,13 +138,11 @@ begin
   Result := True;
 end;
 
-// Startup is owned by the app; Setup offers it only on a first install.
 function IsFirstInstall: Boolean;
 begin
   Result := FirstInstall;
 end;
 
-// Started silently as SYSTEM by the WPods service to install an update; the service reopens the app.
 function FromService: Boolean;
 begin
   Result := ExpandConstant('{param:FROMSERVICE|0}') = '1';
@@ -193,7 +157,6 @@ begin
   Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
 end;
 
-// PowerShell single-quoted string literal.
 function PSString(const S: String): String;
 begin
   Result := S;
@@ -201,7 +164,6 @@ begin
   Result := '''' + Result + '''';
 end;
 
-// 'Setup' or 'Uninstall', for messages shared by both.
 function Who: String;
 begin
   if IsUninstaller then
@@ -217,7 +179,6 @@ begin
   Result := RegQueryDWordValue(HKLM64, WPodsKey, Name, Value) and (Value = 1);
 end;
 
-// WPods 0.2.x turned Windows test signing on (it wrote this marker).
 function TestSigningByWPods: Boolean;
 begin
   Result := WPodsFlag('TestSigningByWPods');
@@ -229,7 +190,6 @@ begin
   RegDeleteKeyIfEmpty(HKLM64, WPodsKey);
 end;
 
-// Running state, not the boot configuration: a TESTSIGNING change only applies after a restart.
 function TestSigningOn: Boolean;
 var
   Info: TCodeIntegrityInformation;
@@ -241,7 +201,6 @@ begin
     ((Info.Options and CodeIntegrityOptionTestSign) <> 0);
 end;
 
-// HKLM 64-bit view; a missing value or 0 means off or a legacy BIOS.
 function SecureBootOn: Boolean;
 var
   Value: Cardinal;
@@ -250,9 +209,6 @@ begin
     'UEFISecureBootEnabled', Value) and (Value = 1);
 end;
 
-// BitLocker 'status', 'suspend' (for RebootCount restarts) or 'resume' on the OS drive via WMI, as the BitLocker
-// module is missing on some Home installs. Any result but a BitLocker* code is a failure, which callers treat as
-// "may be protected": a boot configuration change under BitLocker makes Windows ask for the recovery key.
 function BitLocker(const Action: String; const RebootCount: Integer): Integer;
 var
   Code: Integer;
@@ -280,7 +236,6 @@ begin
   Result := Code;
 end;
 
-// Only BitLockerOff (off or already suspended) and BitLockerSuspended allow a boot change, see BitLockerSafe.
 function SuspendBitLocker(const RebootCount: Integer): Integer;
 begin
   Result := BitLocker('suspend', RebootCount);
@@ -295,13 +250,11 @@ begin
     Log(Format('Could not confirm that BitLocker is off or suspended on the OS drive (exit code %d).', [Result]));
 end;
 
-// True when a SuspendBitLocker result allows changing the boot configuration.
 function BitLockerSafe(const Code: Integer): Boolean;
 begin
   Result := (Code = BitLockerOff) or (Code = BitLockerSuspended);
 end;
 
-// Resumes BitLocker only when this run suspended it; false when it stays suspended.
 function ResumeBitLocker: Boolean;
 begin
   Result := True;
@@ -315,7 +268,6 @@ begin
     Log('Could not resume BitLocker on the OS drive; it stays suspended for the restarts it was suspended for.');
 end;
 
-// How to suspend BitLocker for RebootCount restarts by hand, for every case Setup cannot do it safely itself.
 function BitLockerManualSteps(const RebootCount: Integer): String;
 begin
   Result := 'To suspend BitLocker (or Device encryption) yourself, open Windows PowerShell or Terminal as ' +
@@ -324,7 +276,6 @@ begin
     'Keep your BitLocker recovery key at hand: https://aka.ms/myrecoverykey';
 end;
 
-// Boot configuration, not the running state: {current} has testsigning set. A failed read counts as not set.
 function TestSigningConfigured: Boolean;
 var
   Code: Integer;
@@ -337,8 +288,6 @@ begin
     '} catch { exit 0 }"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = BcdTestSigningSet);
 end;
 
-// Turns test signing off only when BitLocker is confirmed off or suspended, else Windows asks for the recovery key.
-// The suspend covers 2 restarts: this change and turning Secure Boot back on.
 function TurnTestSigningOff(const ShowDone: Boolean): Boolean;
 var
   Code: Integer;
@@ -380,12 +329,10 @@ begin
     end;
     Exit;
   end;
-  // bcdedit failed, so the boot configuration is unchanged: undo this run's suspend.
   ResumeBitLocker;
   SuppressibleMsgBox(Who + ' could not turn Windows Test Mode off.' + #13#10#13#10 + Manual, mbError, MB_OK, IDOK);
 end;
 
-// TurnTestSigningOff, then the marker goes (it only stays while Test Mode may still be on).
 function LeaveTestMode(const ShowDone: Boolean): Boolean;
 begin
   Result := TurnTestSigningOff(ShowDone);
@@ -429,7 +376,6 @@ end;
 
 function WebView2Installed: Boolean;
 begin
-  // HKLM32 = HKLM\SOFTWARE\WOW6432Node (per-machine install); HKCU = per-user install.
   Result := WebView2InstalledIn(HKLM32) or WebView2InstalledIn(HKCU);
 end;
 
@@ -438,7 +384,6 @@ begin
   Result := FileExists(ExpandConstant('{commonpf64}\USBip\usbip.exe'));
 end;
 
-// usbip-win2 installed by an earlier run still waits for a restart (the service clears the value when it starts).
 function ServiceWaitsForRestart: Boolean;
 var
   Value: Cardinal;
@@ -451,8 +396,6 @@ begin
   Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\' + ServiceName);
 end;
 
-// Runs a downloaded installer only if validly signed with O=Microsoft Corporation (.NET's signer is CN=.NET). The
-// file is held open, write and delete denied, until the installer exits, so it cannot be swapped after the check.
 function RunMicrosoftInstaller(const FileName, Params: String; var ResultCode: Integer): Boolean;
 var
   Script: String;
@@ -470,7 +413,6 @@ begin
     SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-// Returns '' on success, else the error to show.
 function InstallPrerequisite(const Name, FileName, Params: String): String;
 var
   Code: Integer;
@@ -488,7 +430,6 @@ begin
   end;
 end;
 
-// Installs the bundled usbip-win2 and records it for Uninstall. Returns '' on success, else the error to show.
 function InstallUsbip: String;
 var
   Code, I: Integer;
@@ -501,7 +442,6 @@ begin
   try
     ExtractTemporaryFile(UsbipSetup);
     LogFile := ExpandConstant('{tmp}\usbip-setup.log');
-    // No desktop shortcut: usbip-win2 is a part of WPods, not an app the user opens.
     if not Exec(ExpandConstant('{tmp}\' + UsbipSetup), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!desktopicon" ' +
       '/LOG="' + LogFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
       Result := 'Setup could not install a part BikPods needs for Bluetooth (usbip-win2): ' + SysErrorMessage(Code) +
@@ -513,7 +453,6 @@ begin
         if not RegWriteDWordValue(HKLM64, WPodsKey, 'UsbipInstalledByWPods', 1) then
           Log('Could not record HKLM64\SOFTWARE\BikPods\UsbipInstalledByWPods.');
       end else begin
-        // Its log lives in {tmp}, which goes when Setup exits: keep it in this log.
         if LoadStringsFromFile(LogFile, Lines) then
           for I := 0 to GetArrayLength(Lines) - 1 do
             Log('usbip-win2: ' + Lines[I]);
@@ -526,7 +465,6 @@ begin
   end;
 end;
 
-// Stops the old service with the adapter kept on WinUSB, so InstallService starts the new one without a driver switch.
 procedure StopService;
 var
   Code: Integer;
@@ -541,8 +479,6 @@ begin
     Log(Format('BikPods.Service.exe --stop exit code: %d', [Code]));
 end;
 
-// Files the running service keeps open. Files in use can be renamed, so they are moved aside before the copy or
-// delete and the service (and Bluetooth) keeps running until the end; if a rename fails, it is stopped first.
 function ServiceFiles: TArrayOfString;
 begin
   SetArrayLength(Result, 6);
@@ -551,11 +487,9 @@ begin
   Result[2] := 'System.ServiceProcess.ServiceController.dll';
   Result[3] := 'System.Diagnostics.EventLog.dll';
   Result[4] := 'System.Diagnostics.EventLog.Messages.dll';
-  // The mic's shared jitter buffer.
   Result[5] := 'wpods_native.dll';
 end;
 
-// Puts moved-aside files back where nothing replaced them: after a partial move or a cancelled or failed install.
 procedure MoveServiceFilesBack;
 var
   Names: TArrayOfString;
@@ -576,7 +510,6 @@ begin
   MovedAsideStamp := '';
 end;
 
-// False when a file could not be moved aside; the files already moved are put back then.
 function MoveServiceFilesAside: Boolean;
 var
   Names: TArrayOfString;
@@ -597,7 +530,6 @@ begin
   end;
 end;
 
-// Deletes the files moved aside, once the service that used them is gone (retries while its process exits).
 procedure DeleteServiceFilesAside;
 var
   F: TFindRec;
@@ -616,8 +548,6 @@ begin
     end;
 end;
 
-// Logs the Bluetooth LE, input and paired classic devices to the Setup log and C:\ProgramData\WPods-bluetooth.txt,
-// which is kept after uninstall.
 procedure LogBluetoothDevices(const Stage: String);
 var
   Code: Integer;
@@ -635,9 +565,6 @@ begin
     '$o | Add-Content C:\ProgramData\BikPods-bluetooth.txt; $o"', '', SW_HIDE, ewWaitUntilTerminated, Code, nil);
 end;
 
-// Pages: Leave Test Mode.
-
-// A word-wrapped label at Top, as wide as the page, as high as its text.
 function AddText(const Page: TWizardPage; const Top: Integer; const Text: String): TNewStaticText;
 begin
   Result := TNewStaticText.Create(Page);
@@ -650,8 +577,6 @@ begin
   Result.AdjustHeight;
 end;
 
-// Next needs the recovery key box when Test Mode is to change with BitLocker maybe on; the firmware restart always
-// needs it, plus the Test Mode box while testsigning is still set.
 procedure UpdateLeavePage(Sender: TObject);
 var
   KeyOk: Boolean;
@@ -664,8 +589,6 @@ begin
     FirmwareButton.Enabled := KeyOk and (LeaveTestModeBox.Checked or not TestModeConfigured);
 end;
 
-// Restarts into the UEFI firmware settings so the user can turn Secure Boot back on. Setup closes without installing.
-// Test Mode is turned off first when the box is ticked; BitLocker is suspended first either way.
 procedure FirmwareButtonClick(Sender: TObject);
 var
   Code: Integer;
@@ -680,7 +603,6 @@ begin
   if MsgBox(Msg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
     Exit;
   if LeaveTestModeBox.Checked and not TestModeTurnedOff then begin
-    // Suspends BitLocker for 2 restarts itself, and reports its own errors.
     if not LeaveTestMode(False) then
       Exit;
   end else if not BitLockerSafe(SuspendBitLocker(1)) then begin
@@ -701,8 +623,6 @@ begin
   WizardForm.Close;
 end;
 
-// Upgrade page, shown when Windows Test Mode is on: offers to turn it off (and Secure Boot back on), with a BitLocker
-// warning when BitLocker is on or Setup could not tell.
 procedure CreateLeavePage(const AfterID: Integer);
 var
   Text: TNewStaticText;
@@ -721,7 +641,6 @@ begin
   LeaveTestModeBox.Width := LeavePage.SurfaceWidth;
   LeaveTestModeBox.Height := ScaleY(17);
   LeaveTestModeBox.Caption := 'Turn Windows Test Mode off';
-  // Checked only when WPods turned it on: otherwise the user (or other software) did.
   LeaveTestModeBox.Checked := TestSigningByWPods;
   LeaveTestModeBox.OnClick := @UpdateLeavePage;
   Top := Top + LeaveTestModeBox.Height + ScaleY(12);
@@ -771,8 +690,6 @@ begin
   end;
 end;
 
-// Needed on an update (or where WPods 0.2.x turned Test Mode on) while Test Mode is on or set. Never when silent: a
-// silent run changes nothing and keeps the marker, so Uninstall or a later Setup still offers it.
 function NeedsLeavePage: Boolean;
 begin
   Result := False;
@@ -800,14 +717,11 @@ begin
   end;
 end;
 
-// The Bluetooth adapter page explains the service, so it is shown until the service is registered.
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := (PageID = BluetoothPage.ID) and ServiceRegistered;
 end;
 
-// The PC's Bluetooth adapters: 0 = a USB adapter WPods can use (or none at all), 3 = only adapters not connected over
-// USB (UART, SDIO). Same rule as the service (code B3).
 function AdapterProblem: Integer;
 begin
   if not Exec(PowerShell, '-NoProfile -NonInteractive -Command "' +
@@ -825,7 +739,6 @@ begin
   if LeavePage <> nil then
     if CurPageID = LeavePage.ID then
       UpdateLeavePage(nil);
-  // A warning only: Setup goes on either way (a USB dongle plugged in later works).
   if (CurPageID = BluetoothPage.ID) and not AdapterChecked then begin
     AdapterChecked := True;
     Problem := AdapterProblem;
@@ -836,14 +749,12 @@ begin
   end;
 end;
 
-// The firmware restart closes Setup without the "Exit Setup?" question.
 procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
 begin
   if ClosingForFirmware then
     Confirm := False;
 end;
 
-// Before any file is copied: installs the .NET 10 Desktop Runtime, WebView2 Runtime and usbip-win2 when missing.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   NeedDotNet, NeedWebView2: Boolean;
@@ -879,7 +790,6 @@ begin
     Result := InstallUsbip;
 end;
 
-// Ends WPods.exe from this install folder if Restart Manager did not close it.
 procedure StopWPods;
 var
   Code: Integer;
@@ -889,7 +799,6 @@ begin
     'ForEach-Object { $_.Kill(); $_.WaitForExit(10000) | Out-Null }"', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-// WPods 0.2.x left its driver packages or their record behind (drivers.ps1 removes them once it succeeds).
 function LegacyDriversLeft: Boolean;
 begin
   Result := DirExists(ExpandConstant('{app}\drivers\NTAPD')) or DirExists(ExpandConstant('{app}\drivers\NTA2DPVM')) or
@@ -913,7 +822,6 @@ begin
       ExpandConstant('{log}')]), mbError, MB_OK, IDOK);
 end;
 
-// One update step script, given the version this run updates; a failure is only logged.
 procedure RunUpdateStep(Script: String);
 var
   Code: Integer;
@@ -927,9 +835,6 @@ begin
     Log(Format('%s exit code: %d', [Script, Code]));
 end;
 
-// Updates from before 0.4.3: low latency splits into sound and mic (low-latency.ps1); AirPods without the stereo mic
-// get Hands-Free mode back and lose the WPods mic made for them (stereo-mic.ps1). Runs while the service is stopped and
-// the app closed; a failure only leaves settings as they were.
 procedure RunUpdateSteps;
 begin
   if PreviousVersion = '' then
@@ -938,8 +843,6 @@ begin
   RunUpdateStep('stereo-mic.ps1');
 end;
 
-// A failure keeps the app installed. Until the restart usbip-win2 needs, the service only starts with Windows, as a
-// takeover before it would leave every Bluetooth device without a working adapter.
 procedure InstallService;
 var
   Code: Integer;
@@ -969,10 +872,8 @@ begin
       StopService;
   end else if CurStep = ssPostInstall then begin
     FilesInstalled := True;
-    // Old drivers go before Test Mode does: a test-signed driver left behind would fail to load without it.
     if LegacyDriversLeft then
       RemoveLegacyDrivers;
-    // The old service still runs from the renamed files: restart it as the new one.
     StopService;
     RunUpdateSteps;
     InstallService;
@@ -984,22 +885,17 @@ begin
   end;
 end;
 
-// A cancelled or failed install rolled back the new service files: the old service keeps running from the files moved
-// aside, and gets them back under their names, or it would not start again after a restart.
 procedure DeinitializeSetup;
 begin
   if not FilesInstalled then
     MoveServiceFilesBack;
 end;
 
-// Offers the restart usbip-win2 needs before Bluetooth works through WPods; never for an update the service runs.
 function NeedRestart: Boolean;
 begin
   Result := (UsbipJustInstalled or ServiceWaitsForRestart) and not FromService;
 end;
 
-// Keeps the service running until the end of uninstall: its files are copied to {tmp}\svc, which UninstallService
-// runs at the end, and the open ones moved aside. False when that failed; the service is then removed first.
 function KeepServiceForLater: Boolean;
 var
   Names: TArrayOfString;
@@ -1025,15 +921,12 @@ begin
   Result := MoveServiceFilesAside;
 end;
 
-// Stops and deletes the WPods service, which gives the Bluetooth adapter back to Windows' own driver. If that fails,
-// it still tries to give the adapter back (--restore-native). AdapterRestored stays False when both fail.
 procedure UninstallService(const Exe: String);
 var
   Code, RestoreCode: Integer;
 begin
   AdapterRestored := True;
   if not FileExists(Exe) then begin
-    // No service program but a registered service: nothing here can give the adapter back.
     AdapterRestored := not ServiceRegistered;
     if not AdapterRestored then begin
       Log('BikPods.Service.exe is missing but the service is registered: the adapter cannot be given back.');
@@ -1059,7 +952,6 @@ begin
   end;
 end;
 
-// Removes usbip-win2 when Setup installed it, and only once the adapter is back on Windows' own driver.
 procedure UninstallUsbip;
 var
   Code: Integer;
@@ -1094,8 +986,6 @@ begin
       IDNO) = IDYES;
     StopWPods;
     LogBluetoothDevices('uninstall: before');
-    // The service (and Bluetooth through it) keeps running until the end; if its files cannot be kept for that, it
-    // goes now, before [UninstallRun] and the files.
     ServiceKeptForLater := KeepServiceForLater;
     if not ServiceKeptForLater then
       UninstallService(ExpandConstant('{app}\BikPods.Service.exe'));
@@ -1105,8 +995,6 @@ begin
       DeleteServiceFilesAside;
     end;
     LogBluetoothDevices('uninstall: adapter back on its own driver');
-    // {localappdata} and HKCU belong to the account Uninstall runs as (the signed-in user when they approve the
-    // UAC prompt themselves; the admin's when another account elevates it).
     if RegQueryStringValue(HKCU, RunKey, 'BikPods', Startup) and
       (Pos(Lowercase(ExpandConstant('{app}\BikPods.exe')), Lowercase(Startup)) > 0) then
       RegDeleteValue(HKCU, RunKey, 'BikPods');
@@ -1116,19 +1004,15 @@ begin
       RegDeleteKeyIfEmpty(HKCU, 'SOFTWARE\BikPods');
     end;
     UninstallUsbip;
-    // The native driver sets paired devices up while usbip-win2 still removes the virtual adapter's nodes, which can
-    // leave one failed ("driver error"); a re-plug sets them all up again.
     if UsbipRemoved and ServiceKeptForLater then
       Exec(ExpandConstant('{tmp}\svc\BikPods.Service.exe'), '--replug', '', SW_HIDE, ewWaitUntilTerminated, ReplugCode);
     LogBluetoothDevices('uninstall: after usbip-win2');
-    // Offer to undo the Test Mode WPods 0.2.x turned on (its drivers are gone by now).
     if TestSigningByWPods then begin
       if SuppressibleMsgBox('Turn Windows Test Mode off as well? This takes effect after you restart Windows.',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2,
         IDNO) = IDYES then
         TurnTestSigningOff(True);
     end;
-    // Drop the marker key whatever the answer; keep only the usbip-win2 record while usbip-win2 stays.
     if UsbipKept then
       DeleteTestSigningMarker
     else

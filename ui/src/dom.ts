@@ -1,6 +1,5 @@
 import { shown } from './i18n';
 
-/** Sets text with the current language's soft hyphens. */
 export const setText = (el: Element, s: string): void => {
   const text = shown(s);
   if (el.textContent !== text) {

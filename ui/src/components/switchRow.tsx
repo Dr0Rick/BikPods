@@ -1,5 +1,3 @@
-/* `stack` puts text and switch in a head line so more content can follow below. `checking` blocks the switch without
-   a spinner of its own (the page shows one per group). `desc: null` leaves the description to the render. */
 import { bindText, type LabelKey } from '../i18n';
 import { type Busy, createBusy, createSwitch } from './common';
 

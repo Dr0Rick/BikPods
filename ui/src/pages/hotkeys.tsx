@@ -1,6 +1,3 @@
-/* Hotkeys page: one row per action, grouped by setting. Selecting a row's field records a hotkey (Esc cancels,
-   Backspace or Delete clears); the host lets go of every hotkey meanwhile so the keys reach the page. A group or row
-   shows when one of the AirPods has the feature, or when it already has a hotkey. */
 import { Note } from '../components/common';
 import {
   capsLabel,
@@ -54,7 +51,6 @@ const VK_ESCAPE = 0x1b;
 const VK_DELETE = 0x2e;
 const VK_F13 = 0x7c;
 const VK_F24 = 0x87;
-// Shift, Ctrl, Alt, left and right Win.
 const MODIFIER_KEYS = new Set([0x10, 0x11, 0x12, 0x5b, 0x5c]);
 
 const toggle = (
@@ -164,7 +160,6 @@ for (const g of GROUPS) {
 const settingOf = (action: HotkeyAction): string =>
   action.slice(0, action.indexOf('.'));
 
-// Same setting, or noise control with a mic mode (the AirPods' chime would hide the mic mode's sound).
 const clash = (a: string, b: string): boolean =>
   a === b || (a === 'noise' && b === 'mic') || (a === 'mic' && b === 'noise');
 
@@ -194,9 +189,7 @@ const anyHas = (cap: Capability): boolean => {
 
 export const createHotkeys = (ctx: Ctx): Page => {
   let recording: Row | null = null;
-  // Modifiers held while recording, shown before the main key comes.
   let held = 0;
-  // The last key pressed while recording needs Ctrl, Alt or Win.
   let needsModifier = false;
   const groups: Group[] = [];
 
@@ -231,7 +224,6 @@ export const createHotkeys = (ctx: Ctx): Page => {
     ctx.update('hotkeys');
   };
 
-  // Shown at once; the host's answer brings the real status.
   const save = (
     row: Row,
     shortcut: Shortcut | null,
@@ -258,7 +250,6 @@ export const createHotkeys = (ctx: Ctx): Page => {
       return;
     }
     const mods = modsOf(e);
-    // On Windows, keyCode is the virtual-key code RegisterHotKey takes, in the current keyboard layout.
     // oxlint-disable-next-line typescript/no-deprecated
     const vk = e.keyCode;
     if (vk === VK_TAB && (mods & (MOD_CTRL | MOD_ALT | MOD_WIN)) === 0) {
@@ -267,7 +258,6 @@ export const createHotkeys = (ctx: Ctx): Page => {
       return;
     }
     e.preventDefault();
-    // Keeps Escape from also going back a page.
     e.stopPropagation();
     if (e.repeat) {
       return;

@@ -8,7 +8,6 @@ public class AutoSwitchPolicyTests
     private const float KeepAliveTone = 1f / 32768;
     private static readonly AutoSwitchSituation Elsewhere = new(Connected: false, OtherPlaying: false, OtherInCall: false, InEar: true);
 
-    // Feeds samples every 50 ms for the given time and returns every action other than None.
     private static List<AutoSwitchAction> Run(AutoSwitchPolicy policy, ref long now, float peak, int ms, AutoSwitchSituation situation, bool media = false)
     {
         var actions = new List<AutoSwitchAction>();
@@ -90,7 +89,6 @@ public class AutoSwitchPolicyTests
         var here = new AutoSwitchSituation(Connected: true, OtherPlaying: false, OtherInCall: false, InEar: true);
         AutoSwitchPolicy policy = Quiet(out long now, here);
         Assert.Empty(Run(policy, ref now, Loud, 5000, here));
-        // The iPhone takes them while Windows still plays: no tug of war.
         Assert.Empty(Run(policy, ref now, Loud, 10_000, Elsewhere));
         Assert.Empty(Run(policy, ref now, 0, 3000, Elsewhere));
         Assert.Equal([AutoSwitchAction.Connect], Run(policy, ref now, Loud, 3000, Elsewhere));
@@ -148,9 +146,7 @@ public class AutoSwitchPolicyTests
         var other = new AutoSwitchSituation(Connected: true, OtherPlaying: true, OtherInCall: false, InEar: true);
         AutoSwitchPolicy policy = Quiet(out long now, other with { OtherPlaying = false });
         Assert.Empty(Run(policy, ref now, Loud, 5000, other with { OtherPlaying = false }));
-        // The iPhone plays and the game goes on: no tug of war, however long.
         Assert.Empty(Run(policy, ref now, Loud, 60_000, other));
-        // The iPhone stopped: once, not again and again while the AirPods answer.
         Assert.Equal([AutoSwitchAction.TakeOver], Run(policy, ref now, Loud, 4000, other with { OtherStopped = true }));
     }
 }

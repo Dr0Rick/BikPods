@@ -3,13 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Core;
 
-/// <summary>A paired AirPods device; ProductId comes from its Device ID record (0 when absent), known before connecting.</summary>
 internal readonly record struct LinkDevice(ulong Address, string Name, bool Up, ushort ProductId);
 
-/// <summary>
-/// Paired AirPods (devices with a present AAP service devnode) and their ACL link state, driven by HCI events, radio
-/// arrival/removal and devnode notifications without polling. Events fire on CM notification or thread-pool threads.
-/// </summary>
 internal sealed unsafe class BluetoothLink : IDisposable
 {
     private readonly Lock _lock = new();
@@ -21,13 +16,10 @@ internal sealed unsafe class BluetoothLink : IDisposable
     private nint _deviceInstanceNotify;
     private bool _disposed;
 
-    /// <summary>ACL link of a known device went up (true) or down (false).</summary>
     public event Action<ulong, bool>? LinkChanged;
 
-    /// <summary>A device was paired/unpaired (its first AAP service devnode appeared or its last one was removed).</summary>
     public event Action? DevicesChanged;
 
-    /// <summary>Registers notifications first, then reads the initial state (no events for it).</summary>
     public void Start()
     {
         _self = GCHandle.Alloc(this);
@@ -53,7 +45,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         }
     }
 
-    /// <summary>The device has a present AAP service devnode.</summary>
     public bool IsListed(ulong address)
     {
         lock (_lock)
@@ -62,7 +53,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         }
     }
 
-    /// <summary>Any device whose link is up (startup choice when the last-used one is not up); 0 = none.</summary>
     public ulong FirstUp()
     {
         lock (_lock)
@@ -78,7 +68,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         }
     }
 
-    /// <summary>Re-reads the connected flag, e.g. after AAP open fails with 1167 (an HCI disconnect can be lost over sleep).</summary>
     public void Recheck(ulong address)
     {
         bool up;
@@ -94,7 +83,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         LinkChanged?.Invoke(address, up);
     }
 
-    /// <summary>The device's <see cref="LinkDevice.ProductId"/>; 0 when not listed or absent.</summary>
     public ushort ProductId(ulong address)
     {
         lock (_lock)
@@ -126,7 +114,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
             }
             _disposed = true;
         }
-        // Unregistering waits for running callbacks; never called from a callback.
         Unregister(_radioClassNotify);
         Unregister(_deviceInstanceNotify);
         foreach (nint notify in _radioByNotify.Keys)
@@ -151,7 +138,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
                     if (Unsafe.ReadUnaligned<Guid>(data + Native.EventGuidOffset) == Native.HciEvent
                         && Unsafe.ReadUnaligned<uint>(data + Native.EventDataSizeOffset) >= 10)
                     {
-                        // BTH_HCI_EVENT_INFO: address u64 @0, connectionType @8 (1 = ACL), connected @9.
                         byte* hci = data + Native.EventDataOffset;
                         if (hci[8] == 1)
                         {
@@ -162,12 +148,10 @@ internal sealed unsafe class BluetoothLink : IDisposable
                 case Native.CmNotifyActionInterfaceArrival
                     when Unsafe.ReadUnaligned<Guid>(data + Native.EventGuidOffset) == Native.RadioInterface:
                     string path = new((char*)(data + Native.SymbolicLinkOffset));
-                    // Device queries and registrations are blocking: keep them off the notification thread.
                     QueueWork(() => self.AddRadio(path));
                     break;
                 case Native.CmNotifyActionDeviceInstanceEnumerated or Native.CmNotifyActionDeviceInstanceStarted
                     or Native.CmNotifyActionDeviceInstanceRemoved:
-                    // Raised for every device in the system: only AAP service devnodes are of interest.
                     ReadOnlySpan<char> id = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((char*)(data + Native.InstanceIdOffset));
                     if (!id.StartsWith(Native.AapServicePrefix, StringComparison.OrdinalIgnoreCase))
                     {
@@ -190,13 +174,11 @@ internal sealed unsafe class BluetoothLink : IDisposable
         }
         catch (Exception e)
         {
-            // An exception escaping an unmanaged callback ends the process unlogged.
             Log.Error("link", "device notification failed", e);
         }
         return 0;
     }
 
-    // An unhandled exception in a thread-pool work item ends the process.
     private static void QueueWork(Action work) => ThreadPool.QueueUserWorkItem(_ =>
     {
         try
@@ -224,7 +206,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         LinkChanged?.Invoke(address, connected);
     }
 
-    // Links that came up before the radio's HCI registration raised no event, so they are re-checked here.
     private void AddRadio(string path)
     {
         List<ulong> up = [];
@@ -291,7 +272,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
             return;
         }
         bool up;
-        // Queried under the lock: an HCI event racing with startup waits and is applied after the insert.
         lock (_lock)
         {
             if (_disposed)
@@ -300,7 +280,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
             }
             if (_devices.TryGetValue(address, out Entry? known))
             {
-                // Another radio's devnode of a listed device, or the start after the enumeration: nothing changes.
                 known.InstanceIds.Add(instanceId);
                 return;
             }
@@ -318,7 +297,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         }
     }
 
-    // The device is dropped only when its last devnode (one per radio) is gone.
     private void RemoveDevice(string instanceId)
     {
         if (!Mac.TryParseInterfacePath(instanceId, out ulong address))
@@ -362,8 +340,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
         }
     }
 
-    // Windows names the service devnode after the Device ID record: "...}_VID&0001004c_PID&2024\..." (VID source 0001 =
-    // Bluetooth SIG assigned, 004C = Apple). 0 for another vendor or no record ("_LOCALMFG&...").
     private static ushort AppleProductId(string instanceId)
     {
         const string marker = "_VID&0001004C_PID&";
@@ -374,7 +350,6 @@ internal sealed unsafe class BluetoothLink : IDisposable
 
     private sealed class Entry(string instanceId, string name)
     {
-        // Present AAP service devnodes of the device (one per radio it is paired on).
         public HashSet<string> InstanceIds { get; } = new(StringComparer.OrdinalIgnoreCase) { instanceId };
         public string Name { get; } = name;
         public ushort ProductId { get; } = AppleProductId(instanceId);

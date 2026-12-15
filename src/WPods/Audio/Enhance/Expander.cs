@@ -1,11 +1,5 @@
 namespace WPods.Audio.Enhance;
 
-/// <summary>
-/// Downward expander (noise floor guard): an RMS detector (10 ms) feeds an envelope in dB with instant attack, a hold
-/// and a release at a fixed dB/s rate; below the threshold the signal is pushed down by (ratio - 1) dB per dB, never
-/// more than the floor. Speech above the threshold passes untouched; the hiss between words sinks by up to the floor
-/// depth. No latency.
-/// </summary>
 internal sealed class Expander : IMicStage
 {
     private readonly float _thresholdDb;
@@ -16,7 +10,6 @@ internal sealed class Expander : IMicStage
     private readonly float _detect = Level.Coefficient(10f);
     private float _power;
     private float _envelopeDb = -120f;
-    // Detector power (+ floor) the envelope was last set from; the envelope stays at its dB while holding.
     private float _envelopePower;
     private int _hold;
 
@@ -38,12 +31,10 @@ internal sealed class Expander : IMicStage
             float power = _power + 1e-12f;
             if (_hold > 0 && power < _envelopePower)
             {
-                // Holding below the envelope: the level in dB is not needed.
                 _hold--;
             }
             else
             {
-                // Holding at or above the envelope power means the level in dB is at or above the envelope (attack).
                 float levelDb = Level.PowerDbPerLog2 * MathF.Log2(power);
                 if (levelDb >= _envelopeDb)
                 {

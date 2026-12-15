@@ -4,10 +4,6 @@ using System.Text;
 
 namespace WPods.Service;
 
-/// <summary>
-/// The service log, one file capped at 500 MB. Callers only enqueue and a background thread writes in batches, so
-/// logging never slows the radio; it never throws, an unwritable file drops the entries.
-/// </summary>
 internal static class Log
 {
     private const long MaxBytes = 20L * 1024 * 1024;
@@ -21,7 +17,6 @@ internal static class Log
     private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Brand.Name, "logs");
     private static readonly string FilePath = Path.Combine(Dir, "service.log");
 
-    // Under WriteLock.
     private static StreamWriter? _writer;
 
     static Log()
@@ -38,7 +33,6 @@ internal static class Log
 
     public static void Error(string area, string text, Exception e) => Add("ERROR", area, $"{text}: {e}");
 
-    /// <summary>Writes everything queued so far. Any thread.</summary>
     public static void Flush()
     {
         lock (WriteLock)
@@ -63,7 +57,6 @@ internal static class Log
         }
     }
 
-    // Under WriteLock.
     private static void Drain()
     {
         if (Queue.IsEmpty)
@@ -92,12 +85,10 @@ internal static class Log
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
-            // Disk full or file gone: this batch is dropped, the file reopened next time.
             Close();
         }
     }
 
-    // Under WriteLock. Null when the file cannot be opened now (retried on the next batch).
     private static StreamWriter? Open()
     {
         if (_writer is not null)
@@ -112,7 +103,6 @@ internal static class Log
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Locked or not writable: this batch is dropped.
         }
         return _writer;
     }
@@ -125,26 +115,19 @@ internal static class Log
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
         {
-            // Already broken; nothing to keep.
         }
         _writer = null;
     }
 }
 
-/// <summary>Size limit of a log file that stays one file.</summary>
 internal static class LogFile
 {
-    /// <summary>
-    /// Keeps the newest half of <paramref name="maxBytes"/> from a line start, so the cut runs rarely; the file must not
-    /// be open for writing.
-    /// </summary>
     public static void CutOldest(string path, long maxBytes)
     {
         string temp = path + ".tmp";
         using (var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         {
             source.Position = Math.Max(0, source.Length - (maxBytes / 2));
-            // Start at a line.
             int b;
             while ((b = source.ReadByte()) >= 0 && b != '\n')
             {

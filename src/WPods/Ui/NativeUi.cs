@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Ui;
 
-/// <summary>Win32 calls of the UI host.</summary>
 internal static unsafe partial class NativeUi
 {
     public const int WmSettingChange = 0x001A;
@@ -39,7 +38,6 @@ internal static unsafe partial class NativeUi
 
     public const int DwmwaUseImmersiveDarkMode = 20;
     public const int DwmwaWindowCornerPreference = 33;
-    /// <summary>A cloaked window stays shown (its content keeps painting) but DWM draws nothing of it, frame included.</summary>
     public const int DwmwaCloak = 13;
     public const int DwmwcpRound = 2;
 
@@ -93,7 +91,6 @@ internal static unsafe partial class NativeUi
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool UnregisterHotKey(nint hwnd, int id);
 
-    /// <summary>MAPVK_VK_TO_CHAR (2): the unshifted character of a key in the current layout, 0 if none.</summary>
     [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
     public static partial uint MapVirtualKey(uint code, uint mapType);
 
@@ -101,7 +98,6 @@ internal static unsafe partial class NativeUi
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetForegroundWindow(nint hwnd);
 
-    /// <summary>Lets any process (the running instance) take the foreground; called by a second instance before it signals.</summary>
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool AllowSetForegroundWindow(int processId);
@@ -148,7 +144,6 @@ internal static unsafe partial class NativeUi
 
     public static void SetWindowInt(nint hwnd, int attribute, int value) => DwmSetWindowAttribute(hwnd, attribute, value, sizeof(int));
 
-    /// <summary>Work area and effective DPI of the monitor nearest to <paramref name="point"/> (POINT passed by value as one 64-bit value).</summary>
     public static (Rectangle WorkArea, uint Dpi) MonitorAt(Point point) => Monitor(MonitorFromPoint((uint)point.X | ((long)point.Y << 32), MonitorDefaultToNearest));
 
     public static (Rectangle WorkArea, uint Dpi) PrimaryMonitor() => Monitor(MonitorFromPoint(0, MonitorDefaultToPrimary));
@@ -164,7 +159,6 @@ internal static unsafe partial class NativeUi
         return (Rectangle.FromLTRB(info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom), dpi);
     }
 
-    /// <summary>First Windows display language (e.g. "uk-UA"); "" if none.</summary>
     public static string UserUiLanguage()
     {
         char* buffer = stackalloc char[256];
@@ -177,7 +171,6 @@ internal static unsafe partial class NativeUi
         return count > 1 ? new string(buffer) : "";
     }
 
-    /// <summary>The language's name in itself, e.g. "English (United States)".</summary>
     public static string NativeDisplayName(string locale)
     {
         char* buffer = stackalloc char[128];

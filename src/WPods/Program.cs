@@ -7,7 +7,6 @@ namespace WPods;
 
 internal static class Program
 {
-    /// <summary>A second instance asked this one to show itself. Fires on a thread-pool thread.</summary>
     public static event Action? ActivationRequested;
 
     [STAThread]
@@ -18,7 +17,6 @@ internal static class Program
         {
             if (arg.Equals("--register-startup", StringComparison.OrdinalIgnoreCase))
             {
-                // Setup's "Start WPods when I sign in": register and exit at once, no UI.
                 StartupRegistration.SetEnabled(true);
                 return;
             }
@@ -67,7 +65,6 @@ internal static class Program
         var mixer = new Mixer(connections, mic);
         _ = new EarPause(connections);
         var nearby = new NearbyService(connections);
-        // Opening the case releases a pair the user disconnected while Windows still has its link up.
         nearby.CaseOpened += connections.OnCaseOpened;
         var app = new TrayApp(settings, connections, nearby, mic, keepAlive, ducker, mixer, locales, startHidden: startup);
         using var defaultOutput = new DefaultOutputWatcher(connections);
@@ -92,8 +89,6 @@ internal static class Program
         Log.Flush();
     }
 
-    // Subscribing replaces WinForms' default handling, so this logs and then does what the default does: the
-    // standard exception dialog, and Abort ends the process.
     private static void OnThreadException(object sender, ThreadExceptionEventArgs e)
     {
         Log.Error("app", "UI thread exception", e.Exception);

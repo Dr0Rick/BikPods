@@ -5,10 +5,6 @@ using WPods.Core;
 
 namespace WPods.Ui;
 
-/// <summary>
-/// One WebView2 controller in a host window, showing a page of web\ through https://app.wpods/. Messages from the page
-/// arrive on the UI thread; <see cref="Post"/> drops messages until the page has sent "ready".
-/// </summary>
 internal sealed class WebPane : IDisposable
 {
     private const string HostName = "app.wpods";
@@ -26,17 +22,14 @@ internal sealed class WebPane : IDisposable
         _onFailed = onFailed;
     }
 
-    /// <summary>The page sent "ready" (it has its listener and waits for init).</summary>
     public bool Ready { get; private set; }
 
-    /// <summary>One environment per process; user data in %LOCALAPPDATA%\WPods\WebView2.</summary>
     public static Task<CoreWebView2Environment> CreateEnvironmentAsync() =>
         CoreWebView2Environment.CreateAsync(
             null,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Brand.Name, "WebView2"),
             new CoreWebView2EnvironmentOptions());
 
-    /// <summary>Creates the controller in <paramref name="parent"/> and navigates to <paramref name="page"/> (e.g. "index.html").</summary>
     public async Task InitializeAsync(CoreWebView2Environment environment, nint parent, string page, Color background)
     {
         CoreWebView2ControllerOptions options = environment.CreateCoreWebView2ControllerOptions();
@@ -76,7 +69,6 @@ internal sealed class WebPane : IDisposable
             Log.Warn("ui", $"WebView2 {page} process failed: {e.ProcessFailedKind} {e.Reason}");
             if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)
             {
-                // Before the host's posted rebuild: nothing queued earlier may post to the dead webview.
                 Ready = false;
                 _onFailed(this, e.ProcessFailedKind);
             }
@@ -101,7 +93,6 @@ internal sealed class WebPane : IDisposable
         }
     }
 
-    /// <summary>Hidden = no rendering; showing again also resumes a suspended page.</summary>
     public void SetVisible(bool visible)
     {
         _visible = visible;
@@ -111,7 +102,6 @@ internal sealed class WebPane : IDisposable
         }
     }
 
-    /// <summary>Suspends the hidden page's script and timers (frees memory); a later <see cref="SetVisible"/>(true) resumes it.</summary>
     public async Task SuspendAsync()
     {
         if (_controller is { IsVisible: false } controller)
@@ -122,7 +112,6 @@ internal sealed class WebPane : IDisposable
             }
             catch (Exception e) when (e is InvalidOperationException or COMException)
             {
-                // Not suspendable right now; it stays hidden, which is enough.
                 Log.Info("ui", $"page not suspended: {e.Message}");
             }
         }

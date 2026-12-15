@@ -3,13 +3,6 @@ using WPods.Audio.Dsp;
 
 namespace WPods.Audio.Onnx;
 
-/// <summary>
-/// DPDFNet (Ceva, Apache-2.0; DeepFilterNet2 + dual-path RNN blocks), streaming ONNX export: per hop the model takes
-/// the spectrum of a two-hop Vorbis-windowed frame plus one flat state vector (whose ERB and spectral normalization
-/// parts start from the model's metadata) and returns the enhanced spectrum. 48 kHz models only (sample_rate
-/// metadata checked; 960 / 480), run on the stream directly. Delay: one hop (STFT) plus the model's own 4-hop delay
-/// (confirmed by cross-correlation). No allocation per frame; one caller at a time.
-/// </summary>
 internal sealed class DpdfNetStage : IMicStage
 {
     public const string Dpdf2File = "dpdfnet2_48khz_hr.onnx";
@@ -18,8 +11,6 @@ internal sealed class DpdfNetStage : IMicStage
     private readonly OnnxModel _model;
     private readonly Stft _stft;
 
-    /// <param name="fileName">One of the *File constants.</param>
-    /// <param name="intraOpThreads">ONNX Runtime threads per operator.</param>
     public DpdfNetStage(string fileName, int intraOpThreads = 1)
     {
         _model = new OnnxModel(fileName, intraOpThreads);
@@ -55,7 +46,6 @@ internal sealed class DpdfNetStage : IMicStage
 
     public void Dispose() => _model.Dispose();
 
-    /// <summary>Writes the comma-separated floats of a metadata value at offset; returns the offset after them.</summary>
     private static int Fill(float[] state, int offset, string? values)
     {
         if (values is null)

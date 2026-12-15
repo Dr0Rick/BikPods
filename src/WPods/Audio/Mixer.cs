@@ -4,14 +4,12 @@ using WPods.Core;
 
 namespace WPods.Audio;
 
-/// <summary>wpods_native flow values.</summary>
 public enum MixerFlow
 {
     Output = 0,
     Input = 1,
 }
 
-/// <summary>Windows DEVICE_STATE_* values.</summary>
 public enum MixerState
 {
     Active = 1,
@@ -20,19 +18,10 @@ public enum MixerState
     Unplugged = 8,
 }
 
-/// <summary>
-/// <paramref name="Pair"/>: the AirPods pair whose Hands-Free mic this is, else 0. <paramref name="OwnMic"/>: WPods'
-/// virtual mic, which the mixer plays directly from the mic pipeline instead of through Windows.
-/// </summary>
 public sealed record MixerDevice(string Id, string Name, MixerFlow Flow, MixerState State, ulong Pair, bool OwnMic);
 
-/// <summary>
-/// Plays the endpoints picked on the Mixer page in the attached pair, each at its own volume, on top of Windows audio,
-/// and forgets the settings of endpoints Windows no longer knows. Create before <see cref="ConnectionManager.Start"/>.
-/// </summary>
 public sealed unsafe partial class Mixer : IDisposable
 {
-    // wpn_mixer_event_cb kind: a log line from the direct source's jitter buffer.
     private const int EventLogLine = 2;
 
     private const uint FlagOwnMic = 1;
@@ -43,7 +32,6 @@ public sealed unsafe partial class Mixer : IDisposable
     private readonly Lock _lock = new();
     private readonly bool _available;
     private GCHandle _self;
-    // Under _lock.
     private IReadOnlyList<MixerDevice> _devices = [];
     private HashSet<string> _ids = [];
     private HashSet<string> _ownMicIds = [];
@@ -83,10 +71,8 @@ public sealed unsafe partial class Mixer : IDisposable
         Refresh();
     }
 
-    /// <summary>The device list or the settings changed; raised on a thread-pool thread.</summary>
     public event Action? Changed;
 
-    /// <summary>Inputs first, then outputs; in each, active endpoints first, then by name.</summary>
     public IReadOnlyList<MixerDevice> Devices
     {
         get
@@ -98,7 +84,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    /// <summary>Picks or unpicks a listed endpoint; its volume is kept either way.</summary>
     public void SetPicked(string id, bool on)
     {
         lock (_lock)
@@ -128,7 +113,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    /// <summary>Sets a listed endpoint's volume (0..100) at once; saved only when <paramref name="save"/> (slider released).</summary>
     public void SetVolume(string id, int percent, bool save)
     {
         lock (_lock)
@@ -149,7 +133,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    /// <summary>Plays the picked endpoints or stops them all; the picks and volumes stay either way.</summary>
     public void SetEnabled(bool on)
     {
         lock (_lock)
@@ -191,7 +174,6 @@ public sealed unsafe partial class Mixer : IDisposable
         _connections.DevicesChanged -= OnPairsChanged;
         _mic.Written -= PushMic;
         _mic.SetDirectListener(false);
-        // No callback runs after this returns, so the handle can go.
         wpn_mixer_shutdown();
         _self.Free();
     }
@@ -227,14 +209,12 @@ public sealed unsafe partial class Mixer : IDisposable
         UpdateDirectLocked();
     }
 
-    // The mic pipeline streams the AirPods mic while the mixer plays WPods' mic (on, picked, with a pair attached).
     private void UpdateDirectLocked()
     {
         MixerConfig config = _settings.Mixer;
         _mic.SetDirectListener(!_disposed && _target != 0 && config.Enabled && config.Sources.Overlaps(_ownMicIds));
     }
 
-    // Mic thread: each processed block, for the direct source (ignored by the engine while it has none).
     private void PushMic(ReadOnlySpan<short> pcm, long position)
     {
         fixed (short* samples = pcm)
@@ -243,7 +223,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    // A newly paired pair's outputs must leave the list and its Hands-Free mic be marked.
     private void OnPairsChanged()
     {
         List<KnownDevice> devices = _connections.GetDevices();
@@ -258,7 +237,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    // Coalesced: one worker at a time, which runs again when asked meanwhile.
     private void Refresh()
     {
         lock (_lock)
@@ -297,7 +275,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    // False when Windows could not list the endpoints: the previous list and the settings stay.
     private bool Enumerate()
     {
         var pairs = new HashSet<ulong>();
@@ -339,8 +316,6 @@ public sealed unsafe partial class Mixer : IDisposable
                 ownMicIds.Add(device.Id);
             }
         }
-        // Not-present endpoints (unplugged or removed hardware, old jacks) stay known, so a pick survives until the
-        // device is back, but are listed only when picked: like the Sound control panel, which never shows them.
         IReadOnlySet<string> picked = _settings.Mixer.Sources;
         found.RemoveAll(d => d.State == MixerState.NotPresent && !picked.Contains(d.Id));
         lock (_lock)
@@ -359,7 +334,6 @@ public sealed unsafe partial class Mixer : IDisposable
         return true;
     }
 
-    // Endpoints Windows no longer knows in any state are gone for good: drop their pick and volume.
     private void ForgetGoneLocked()
     {
         MixerConfig config = _settings.Mixer;
@@ -393,7 +367,6 @@ public sealed unsafe partial class Mixer : IDisposable
         {
             return;
         }
-        // Squared: a roughly even loudness step across the slider (50% = -12 dB).
         float level = percent / 100f;
         int hr = wpn_mixer_set_source(id, level * level);
         if (hr < 0)
@@ -418,13 +391,10 @@ public sealed unsafe partial class Mixer : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Kept for this session; the next successful save writes it.
             Log.Warn("mixer", $"settings not saved: {e.Message}");
         }
     }
 
-    // Endpoint notification thread: never blocks, so _lock is taken on the thread pool. A source gone for good shows
-    // as missing in the next list.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void OnEvent(nint context, int kind, char* id)
     {
@@ -445,7 +415,6 @@ public sealed unsafe partial class Mixer : IDisposable
         }
     }
 
-    // Synchronous, inside wpn_mixer_enum_devices.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void OnDevice(nint context, char* id, char* name, int flow, uint state, ulong pair, uint flags)
     {

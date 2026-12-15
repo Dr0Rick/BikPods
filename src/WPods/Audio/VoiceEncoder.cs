@@ -2,32 +2,19 @@ using WPods.Core;
 
 namespace WPods.Audio;
 
-/// <summary>
-/// HD voice downlink of one voice link: what Windows plays to the attached pair (loopback, mono 48 kHz) encoded in the
-/// link's codec and framing and sent as 0xF2 as it is captured, on its own audio thread. The uplink's decoded samples
-/// (<see cref="AdvanceLink"/>) are the link's clock: when the capture drifts a frame away from it, a frame is dropped or
-/// repeated. Created and disposed on the mic thread.
-/// </summary>
 internal sealed class VoiceEncoder : IDisposable
 {
     private const int Rate = VoiceDecoder.OutputRate;
-    // Every codec takes 7.5 ms frames: one LC3 frame, one mSBC frame (120 samples at 16 kHz), 60 CVSD samples.
     private const int FrameSamples = VoiceDecoder.Lc3FrameSamples;
     private const int MsbcFrameSamples = 120;
-    // Link interval slots are 0.625 ms.
     private const int SamplesPerSlot = Rate * 625 / 1_000_000;
     private const int PcmCapacity = 4096;
     private const int UnitCapacity = 512;
-    // No audio for this long is a gap (Windows plays nothing there): the service's silence covers it and the next
-    // audio starts anew.
     private const uint ReadTimeoutMs = 50;
     private const int OpenRetryMs = 1000;
     private const int ReopenMs = 100;
-    // Frames per 0xF2 message; writes in flight beyond which frames are dropped (the pipe is stuck).
     private const int MaxBatchFrames = 3;
     private const int MaxPendingWrites = 4;
-    // Drift: the average of (sent - link samples) over a window against the first window's. A frame off drops or
-    // repeats one; more than ResyncSamples is a jump (uplink lost or stalled), taken as the new reference.
     private const int DriftWindowFrames = 2 * Rate / FrameSamples;
     private const int ResyncSamples = Rate * 80 / 1000;
 
@@ -40,12 +27,10 @@ internal sealed class VoiceEncoder : IDisposable
     private readonly Thread _thread;
     private readonly AutoResetEvent _wake = new(false);
     private volatile bool _stopping;
-    // Uplink samples decoded since the link came up (mic thread adds, downlink thread reads).
     private long _linkSamples;
     private int _pendingWrites;
     private long _failedWrites;
 
-    // Downlink thread.
     private nint _lc3;
     private FfmpegEncoder? _ffmpeg;
     private nint _capture;
@@ -59,7 +44,6 @@ internal sealed class VoiceEncoder : IDisposable
     private int _batchBytes;
     private int _batchFrames;
     private byte _sequence;
-    // Since the last start (first audio, or audio after a gap): link samples then, samples sent since, drift window.
     private bool _anchored;
     private long _anchorLink;
     private long _sent;
@@ -116,7 +100,6 @@ internal sealed class VoiceEncoder : IDisposable
         _thread = new Thread(Run) { IsBackground = true, Name = "voice downlink" };
     }
 
-    /// <summary>Null for a codec WPods cannot encode (its downlink stays the silent unit). Throws when the native encoder cannot load.</summary>
     public static VoiceEncoder? Start(VoiceLink link, AapSession session)
     {
         Kind? kind = link.Codec switch
@@ -136,7 +119,6 @@ internal sealed class VoiceEncoder : IDisposable
         return encoder;
     }
 
-    /// <summary>Mic thread: <paramref name="samples"/> uplink samples (48 kHz) were decoded or concealed.</summary>
     public void AdvanceLink(int samples) => Interlocked.Add(ref _linkSamples, samples);
 
     public void Dispose()
@@ -244,7 +226,6 @@ internal sealed class VoiceEncoder : IDisposable
         }
     }
 
-    // A gap or a reopen: the partial frame is dropped and the next audio starts anew.
     private void Restart()
     {
         _anchored = false;
@@ -279,8 +260,6 @@ internal sealed class VoiceEncoder : IDisposable
         TrackDrift();
     }
 
-    // The service's queue ran dry meanwhile: silence goes first, enough to cover a link interval plus a capture packet,
-    // so the packets' arrival pattern does not run it dry again.
     private void Anchor()
     {
         _anchored = true;
@@ -299,7 +278,6 @@ internal sealed class VoiceEncoder : IDisposable
         }
     }
 
-    // Window averages smooth out the uplink's and capture's arrival in bursts.
     private void TrackDrift()
     {
         _windowSum += _sent - (Interlocked.Read(ref _linkSamples) - _anchorLink);
@@ -331,7 +309,6 @@ internal sealed class VoiceEncoder : IDisposable
         }
     }
 
-    // One frame into the batch in the link's framing; the service rewrites the sequence bytes.
     private void Encode(ReadOnlySpan<float> frame)
     {
         int length = _kind switch
@@ -371,7 +348,6 @@ internal sealed class VoiceEncoder : IDisposable
         }
     }
 
-    // 0, 1 or (resampler timing) 2 packets of H2 header + 57-byte frame + pad byte.
     private int EncodeMsbc(ReadOnlySpan<float> frame)
     {
         if (!_ffmpeg!.Push(frame))
@@ -398,8 +374,6 @@ internal sealed class VoiceEncoder : IDisposable
         return length;
     }
 
-    // Sends the batch as one 0xF2 message. Frames that cannot be written (session closed, pipe stuck) are not counted as
-    // sent, so the drift reference stays right.
     private void Flush()
     {
         if (_batchFrames == 0)
@@ -421,7 +395,6 @@ internal sealed class VoiceEncoder : IDisposable
             return;
         }
         Interlocked.Increment(ref _pendingWrites);
-        // The message is copied before the call returns.
         _ = WriteAsync(_session.WriteVoiceAsync(ServicePipes.VoiceDownlink, data));
     }
 

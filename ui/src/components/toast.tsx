@@ -1,5 +1,3 @@
-/* One toast at a time; closes itself after --dur-toast unless hovered or focused. Only its buttons take the pointer
-   (app.css), so it never blocks the controls under it. */
 import { setHidden, setText } from '../dom';
 import { t } from '../i18n';
 import { Icon } from '../icons';

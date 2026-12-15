@@ -2,10 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Ui;
 
-/// <summary>
-/// The tray icon's right-click menu as a native Win32 popup menu, so Windows draws its own check mark, spacing,
-/// DPI scaling and menu theme.
-/// </summary>
 internal static unsafe partial class TrayMenu
 {
     public const int Open = 1;
@@ -22,17 +18,12 @@ internal static unsafe partial class TrayMenu
     private const uint TpmReturnCmd = 0x0100;
     private const int SmMenuDropAlignment = 40;
     private const int WmNull = 0x0000;
-    // uxtheme.dll exports by ordinal only (undocumented, used by Explorer and Notepad): SetPreferredAppMode, FlushMenuThemes.
     private const nint SetPreferredAppModeOrdinal = 135;
     private const nint FlushMenuThemesOrdinal = 136;
     private const int AllowDark = 1;
 
     private static delegate* unmanaged<void> s_flushMenuThemes;
 
-    /// <summary>
-    /// Lets Win32 menus follow Windows' light/dark app mode. Call once before the first menu; without the ordinals
-    /// (other Windows builds) menus stay light.
-    /// </summary>
     public static void AllowDarkMode()
     {
         nint uxtheme = LoadLibrary("uxtheme.dll");
@@ -48,7 +39,6 @@ internal static unsafe partial class TrayMenu
         s_flushMenuThemes = (delegate* unmanaged<void>)GetProcAddress(uxtheme, FlushMenuThemesOrdinal);
     }
 
-    /// <summary>Drops cached menu themes after Windows' app mode changed.</summary>
     public static void FlushThemes()
     {
         if (s_flushMenuThemes != null)
@@ -57,7 +47,6 @@ internal static unsafe partial class TrayMenu
         }
     }
 
-    /// <summary>Shows the menu at the cursor and returns the chosen command (0 = dismissed).</summary>
     public static int Show(nint owner, string open, string startup, bool startupChecked, string quit)
     {
         nint menu = CreatePopupMenu();
@@ -68,12 +57,10 @@ internal static unsafe partial class TrayMenu
             AppendMenu(menu, MfSeparator, 0, null);
             AppendMenu(menu, MfString, Quit, quit);
             SetMenuDefaultItem(menu, Open, 0);
-            // POINT { int x; int y; } read as one 64-bit value.
             GetCursorPos(out long cursor);
             int x = (int)cursor;
             int y = (int)(cursor >> 32);
             uint align = GetSystemMetrics(SmMenuDropAlignment) != 0 ? TpmRightAlign : TpmLeftAlign;
-            // The documented tray pattern: foreground first so the menu closes on an outside click, WM_NULL after.
             NativeUi.SetForegroundWindow(owner);
             int command = TrackPopupMenuEx(menu, align | TpmBottomAlign | TpmRightButton | TpmReturnCmd, x, y, owner, 0);
             PostMessage(owner, WmNull, 0, 0);

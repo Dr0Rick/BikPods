@@ -11,7 +11,6 @@ using Shortcut = WPods.Core.Shortcut;
 
 namespace WPods.Ui;
 
-/// <summary>A page -> host message (ui-protocol.md); one shape for every type, unused fields stay default.</summary>
 internal sealed class PageMessage
 {
     public string Type { get; set; } = "";
@@ -32,12 +31,10 @@ internal sealed class PageMessage
 [JsonSerializable(typeof(PageMessage))]
 internal sealed partial class PageJson : JsonSerializerContext;
 
-/// <summary>Writes host -> page messages (one JSON object with "type") with a reused UTF-8 writer. UI thread only.</summary>
 internal sealed class MessageWriter
 {
     private static readonly DeviceCapabilities[] Capabilities = Enum.GetValues<DeviceCapabilities>();
 
-    // Protocol order of Device.stemModes.
     private static readonly StemModes[] StemModeOrder = [StemModes.Off, StemModes.NoiseCancellation, StemModes.Transparency, StemModes.Adaptive];
 
     private readonly ArrayBufferWriter<byte> _buffer = new(4096);
@@ -48,7 +45,6 @@ internal sealed class MessageWriter
         _json = new Utf8JsonWriter(_buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, SkipValidation = true });
     }
 
-    /// <summary>Starts a message; write its fields to the returned writer, then call <see cref="End"/>.</summary>
     public Utf8JsonWriter Begin(string type)
     {
         _buffer.ResetWrittenCount();
@@ -65,13 +61,11 @@ internal sealed class MessageWriter
         return Encoding.UTF8.GetString(_buffer.WrittenSpan);
     }
 
-    /// <summary>Lower-camel name of an enum member, e.g. NoiseCancellation -> "noiseCancellation".</summary>
     public static string Camel<T>(T value) where T : struct, Enum =>
         CamelNames<T>.Map.TryGetValue(value, out string? name) ? name : CamelName(value);
 
     private static string CamelName<T>(T value) where T : struct, Enum => JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
 
-    /// <summary>Parses a lower-camel enum name; false for unknown or numeric text.</summary>
     public static bool TryParse<T>(string? text, out T value) where T : struct, Enum =>
         Enum.TryParse(text, ignoreCase: true, out value) && Enum.IsDefined(value) && !char.IsAsciiDigit(text![0]);
 
@@ -98,17 +92,12 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>"battery"; after an automatic re-attach the replaced session's until this one reports.</summary>
     public static void WriteBatteries(Utf8JsonWriter w, DeviceState s)
     {
         DeviceState b = s.BatterySource;
         WriteBatteries(w, "battery", b.LeftBattery, b.RightBattery, b.CaseBattery, b.HeadphoneBattery);
     }
 
-    /// <summary>
-    /// "ear": per bud (null until the primary bud is known, always null for AirPods Max); after an automatic re-attach
-    /// the replaced session's until this one knows a bud.
-    /// </summary>
     public static void WriteEar(Utf8JsonWriter w, DeviceState s)
     {
         DeviceState e = s.EarSource;
@@ -118,7 +107,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    // Protocol names differ from the enum for OutOfEar ("out"); Unknown is sent as null.
     private static void WriteEar(Utf8JsonWriter w, string name, EarStatus? ear)
     {
         string? value = ear switch
@@ -147,10 +135,6 @@ internal sealed class MessageWriter
         WriteNumber(w, "heartRateBpm", s.HeartRateBpm);
     }
 
-    /// <summary>
-    /// Every device-side setting except the listening mode (fields of the "settings" message). Ear detection, mic
-    /// side and allow off are per-host values (stored, set from attach on); the others are pod-saved, see <see cref="Shown"/>.
-    /// </summary>
     public static void WriteSettingFields(Utf8JsonWriter w, DeviceState s) => WriteSettingFields(w, Shown(s), s.EarDetection, s.AllowOff, s.MicSide);
 
     private static void WriteSettingFields(Utf8JsonWriter w, PodSettings pod, bool? earDetection, bool? allowOff, MicSide? micSide)
@@ -170,11 +154,8 @@ internal sealed class MessageWriter
         WriteBool(w, "mediaAssistMedia", pod.MediaAssistMedia);
     }
 
-    // Pod-saved settings to show: while checking, the remembered value for each one not reported yet (display only,
-    // the session acts on DeviceState alone); afterwards only what the device reported.
     private static PodSettings Shown(DeviceState s) => s.GetPodSettings(IsChecking(s) ? s.RememberedSettings : PodSettings.None);
 
-    /// <summary>The "state" value: the attached session's DeviceState, or null.</summary>
     public static void WriteState(Utf8JsonWriter w, DeviceState? s)
     {
         if (s is null)
@@ -193,16 +174,8 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>
-    /// "caps" of the attached pair: its effective capabilities plus "singleBattery" for AirPods Max, "noStereoMic" for
-    /// models without the stereo mic stream and "hdVoice" where HD voice is offered.
-    /// </summary>
     public static void WriteCaps(Utf8JsonWriter w, DeviceState s) => WriteCaps(w, s.Capabilities, s.ModelNumber);
 
-    /// <summary>
-    /// "checking": true from attach until the initial report window ends (or the handshake got no answer).
-    /// "ready": true once the handshake answered.
-    /// </summary>
     public static void WriteChecking(Utf8JsonWriter w, DeviceState s)
     {
         w.WriteBoolean("checking", IsChecking(s));
@@ -223,7 +196,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>"micCatalog": each mode's models and the voice enhancements, in picker order.</summary>
     public static void WriteMicCatalog(Utf8JsonWriter w)
     {
         w.WriteStartObject("micCatalog");
@@ -251,7 +223,6 @@ internal sealed class MessageWriter
         w.WriteEndArray();
     }
 
-    /// <summary>A MicConfig object: modes (Apple's order), models per mode, enhancement (null = Off).</summary>
     public static void WriteMicConfig(Utf8JsonWriter w, string name, MicConfig config)
     {
         w.WriteStartObject(name);
@@ -274,10 +245,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>
-    /// "mixer": the endpoint list in <see cref="Mixer.Devices"/> order with each one's pick and volume, and the page
-    /// filters. A pair's Hands-Free mic is left out while that pair's Hands-Free is disabled, unless it is picked.
-    /// </summary>
     public static void WriteMixer(Utf8JsonWriter w, IReadOnlyList<MixerDevice> devices, SettingsStore settings, UiPrefs prefs)
     {
         MixerConfig config = settings.Mixer;
@@ -306,10 +273,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>
-    /// "hotkeys": each bound action with its shortcut, its status and the other actions on the same shortcut. "char" is
-    /// the key's character in the current keyboard layout for punctuation keys, whose label depends on the layout.
-    /// </summary>
     public static void WriteHotkeys(Utf8JsonWriter w, Hotkeys hotkeys, bool sounds)
     {
         w.WriteStartObject("hotkeys");
@@ -345,10 +308,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>
-    /// One Device object; <paramref name="batteries"/> only for a pair offered nearby. "saved" = the settings remembered
-    /// for the pair (display while not attached).
-    /// </summary>
     public static void WriteDevice(Utf8JsonWriter w, KnownDevice d, string conn, PodBatteries? batteries, HostSettings host,
         PodSettings saved, bool earDetection, bool allowOff, MicSide micSide)
     {
@@ -386,7 +345,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>Parses the page's stem mode names ("off", "noiseCancellation", "transparency", "adaptive"); false on an unknown name.</summary>
     public static bool TryParseStemModes(string[] names, out StemModes modes)
     {
         modes = StemModes.None;
@@ -456,7 +414,6 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
-    /// <summary>labels, lang, rtl: the locale fields both inits share.</summary>
     public static void WriteLocale(Utf8JsonWriter w, ResolvedLocale locale)
     {
         w.WriteStartObject("labels");
@@ -469,7 +426,6 @@ internal sealed class MessageWriter
         w.WriteBoolean("rtl", locale.Rtl);
     }
 
-    // Names of the defined members, built once per enum type. Other values (a raw byte cast to the enum) take the slow path.
     private static class CamelNames<T> where T : struct, Enum
     {
         public static readonly FrozenDictionary<T, string> Map = Enum.GetValues<T>().ToFrozenDictionary(v => v, CamelName);

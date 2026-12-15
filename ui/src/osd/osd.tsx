@@ -1,6 +1,3 @@
-/* Hotkey notification entry: a card with one line per changed setting. It never takes focus. It stays up while an
-   item is pending (its spinner shows only if that takes a moment), then fades out and tells the host to hide. The
-   host reveals the window once the page painted and only then marks it visible, so the entry animation waits. */
 import { applyCommon } from '../common';
 import { setAttr, setClass, setHidden, setText } from '../dom';
 import { listen, post } from '../host';
@@ -18,7 +15,6 @@ type Line = {
 
 const HOLD_MS = 1800;
 const HOLD_FAIL_MS = 3200;
-// A pending item that never resolves still lets the card go.
 const PENDING_MAX_MS = 15000;
 const LEAVE_MS = 160;
 const READY_MAX_MS = 250;
@@ -63,7 +59,6 @@ const renderLine = (line: Line, item: OsdItem): void => {
     }
     line.icon = item.icon;
   }
-  // A result replacing a pending state pops in.
   if (line.tone === 'pending' && tone !== 'pending') {
     line.badge.classList.remove('is-done');
     void line.badge.offsetWidth;
@@ -75,7 +70,6 @@ const renderLine = (line: Line, item: OsdItem): void => {
   setText(line.detail, item.detail);
 };
 
-// Measured at once, before the window has this size; the layout size leaves out the entry animation's scale.
 const reportSize = (): void => {
   post({
     type: 'osdSize',
@@ -132,7 +126,6 @@ const show = (items: OsdItem[]): void => {
   reportSize();
 };
 
-// Two frames after the host sized the window, the new content has been painted.
 const reportPainted = (): void => {
   let sent = false;
   const send = (): void => {
@@ -144,7 +137,6 @@ const reportPainted = (): void => {
   requestAnimationFrame(() => {
     requestAnimationFrame(send);
   });
-  // Frames may not come for a window Windows considers hidden; the card shows anyway.
   setTimeout(send, READY_MAX_MS);
 };
 

@@ -1,5 +1,3 @@
-/* Voice enhancement page (app-wide, never locked); the row whose stage is loading shows a spinner in its check slot.
-   Also exports the radio-row pieces shared with the Mic modes page. */
 import { Choice } from '../components/choiceList';
 import { setAttr, setClass } from '../dom';
 import { post } from '../host';

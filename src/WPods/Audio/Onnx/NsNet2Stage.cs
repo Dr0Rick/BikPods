@@ -2,12 +2,6 @@ using WPods.Audio.Dsp;
 
 namespace WPods.Audio.Onnx;
 
-/// <summary>
-/// Microsoft NSNet2 (DNS Challenge baseline; weights CC-BY-4.0, code MIT), GRU gain mask on log-power spectra,
-/// streamed frame by frame after native\export\export_nsnet2.py exposed its GRU states. 48 kHz model: 960-sample
-/// sqrt-Hann window zero-padded to 1024, hop 512 through a <see cref="FrameFifo"/> (delay 448 + 480 = 928 samples).
-/// Gains are floored at -80 dB as upstream. No allocation per frame; one caller at a time.
-/// </summary>
 internal sealed class NsNet2Stage : IMicStage
 {
     private const string File48k = "nsnet2_48k.onnx";

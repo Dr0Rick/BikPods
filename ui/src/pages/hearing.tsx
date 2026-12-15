@@ -1,5 +1,3 @@
-/* Hearing Aid and Media Assist need hearing set up on an iPhone or iPad (0x2C enrolled); until then the switches are
-   off and disabled and the bottom note says so. */
 import { createBusy, Note } from '../components/common';
 import { createSwitchRow, type SwitchRow } from '../components/switchRow';
 import {
@@ -99,7 +97,6 @@ export const createHearing = (ctx: Ctx): Page => {
   const assistBusy = createBusy(assistList, []);
   assistTitle.append(assistBusy.spin);
 
-  // `value` may be the remembered state while checking; `usable` means the live state allows a change.
   const renderRow = (
     r: SwitchRow,
     value: boolean | null,

@@ -1,10 +1,5 @@
 namespace WPods.Audio.Dsp;
 
-/// <summary>
-/// Second-order IIR filter, RBJ Audio EQ Cookbook coefficients, transposed direct form II. Shelves take Q like the
-/// other shapes (Q = 0.7071 equals the cookbook's shelf slope S = 1). Process works in place on any block length.
-/// No allocation per call; one caller at a time.
-/// </summary>
 internal sealed class Biquad
 {
     private readonly float _b0;
@@ -57,7 +52,6 @@ internal sealed class Biquad
             (a + 1) - (a - 1) * cos - k);
     }
 
-    /// <summary>Filters the samples in place.</summary>
     public void Process(Span<float> samples)
     {
         float z1 = _z1, z2 = _z2;
@@ -69,7 +63,6 @@ internal sealed class Biquad
             z2 = _b2 * x - _a2 * y;
             samples[i] = y;
         }
-        // Flush denormals once per block (digital silence after a gate would otherwise decay into them).
         _z1 = MathF.Abs(z1) < 1e-25f ? 0f : z1;
         _z2 = MathF.Abs(z2) < 1e-25f ? 0f : z2;
     }

@@ -2,10 +2,8 @@ using System.Buffers.Binary;
 
 namespace WPods.Service;
 
-/// <summary>Switching between this PC and an iPhone: the AirPods get Apple's vendor ID when they ask who this PC is.</summary>
 internal sealed partial class HciProxy
 {
-    /// <summary>Answers the AirPods' Device ID question as an Apple device; used from their next connection on.</summary>
     public bool AppleIdentity
     {
         get => Volatile.Read(ref _appleIdentity);
@@ -27,12 +25,9 @@ internal sealed partial class HciProxy
 
     private bool _appleIdentity;
 
-    // AirPods shared with another device insist on Hands-Free: refused, they ask again after 20 s and hang up after
-    // 30 s. So our own Hands-Free session, hidden from Windows, runs for them as it does for HD voice; without the app
-    // asking for a voice link it carries no audio.
+    // Shared AirPods hang up after 30 s when Hands-Free is refused.
     private bool GatewayWanted(ulong address) => AppleIdentity || HdVoiceOn(address);
 
-    /// <summary>Windows' ACL OUT transfer, before anything else sees it: changes Device ID answers to AirPods in place.</summary>
     public void RewriteWindowsAcl(byte[] packets)
     {
         if (!AppleIdentity)
@@ -46,7 +41,6 @@ internal sealed partial class HciProxy
                 ushort header = BinaryPrimitives.ReadUInt16LittleEndian(packets.AsSpan(at));
                 int length = BinaryPrimitives.ReadUInt16LittleEndian(packets.AsSpan(at + 2));
                 int end = Math.Min(packets.Length, at + 4 + length);
-                // Only the start of a PDU (packet boundary flag other than 1, a continuation).
                 if (((header >> 12) & 3) != 1 && _links.TryGetValue(header & 0x0FFF, out Link? link) && link.AapDevice
                     && DeviceIdentity.Rewrite(packets.AsSpan(at + 4, end - at - 4), out ushort vendor))
                 {
@@ -57,16 +51,13 @@ internal sealed partial class HciProxy
         }
     }
 
-    // How long after this PC asks for the ownership the stream comes back without the AirPods' report of it.
     private static readonly TimeSpan OwnershipReportTimeout = TimeSpan.FromMilliseconds(500);
 
     private static readonly TimeSpan MediaCheckDelay = TimeSpan.FromSeconds(3);
     private const int HealPauseMs = 300;
     private const int NudgeMs = 100;
 
-    // The AirPods suspend Windows' stream because the other device plays. Told so, Windows would not start it again by
-    // itself when something plays here later. So it is answered here and the stream held (Windows' media dropped, its
-    // START and SUSPEND answered here) until this PC owns the connection again.
+    // Windows must not see this SUSPEND: it would not start the stream again by itself.
     private bool IsSuspendForOther(Link link, ushort cid, ReadOnlySpan<byte> data) =>
         AppleIdentity && link.Shared && link.Avdtp is { } a && cid == a.SignalLocal
         && data.Length >= 2 && (data[0] & 0x0F) == 0 && (data[1] & 0x3F) == AvdtpSuspend;
@@ -97,8 +88,6 @@ internal sealed partial class HciProxy
         a.MediaPackets = 0;
         if (a.OwnLabel >= 0)
         {
-            // A command of ours still waits for its answer, and a second one would hide it: the answer, or Windows'
-            // next media packet (HealStreamLocked), starts the stream.
             link.A2dpHeld = false;
         }
         else
@@ -108,7 +97,6 @@ internal sealed partial class HciProxy
         _ = CheckMediaAsync(link, a);
     }
 
-    // The app or the other device is gone, or switching was turned off: nobody would give the stream back later.
     private void EndSharedLocked(Link link, string why)
     {
         link.Shared = false;
@@ -116,9 +104,7 @@ internal sealed partial class HciProxy
         GiveBackA2dpLocked(link, why);
     }
 
-    // What the proxy answers for the AirPods waits in its queues until the controller sends an event or a packet, as
-    // Windows' requests read from the controller. A quiet link may send none for long, so the AirPods are asked for an
-    // echo: its "packet sent" event and its answer carry the waiting ones along.
+    // Queued answers only reach Windows along with the next real event, so ask for one.
     private void NudgeLocked(Link link)
     {
         long now = Environment.TickCount64;
@@ -150,10 +136,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    /// <summary>
-    /// Self-test without a second device: holds the AirPods' stream as if another one took the audio, and gives it back.
-    /// The log then shows whether Windows' sound arrives again.
-    /// </summary>
     public async Task SimulateTakeOverAsync(TimeSpan hold)
     {
         Link? link;
@@ -183,8 +165,7 @@ internal sealed partial class HciProxy
         }
     }
 
-    // After our START, Windows' sound must arrive: AirPods that wait for it reset after 10 s and lose the other device.
-    // Without any they are suspended again; Windows' next sound starts them (see HealStreamLocked).
+    // AirPods that get no sound after a START reset themselves after about 10 s.
     private async Task CheckMediaAsync(Link link, AvdtpState a)
     {
         await Task.Delay(MediaCheckDelay).ConfigureAwait(false);
@@ -203,7 +184,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    // Windows sends media although the AirPods do not stream (our START was refused, or suspended for want of media).
     private void HealStreamLocked(Link link, AvdtpState a)
     {
         long now = Environment.TickCount64;
@@ -216,8 +196,6 @@ internal sealed partial class HciProxy
         SendOwnAvdtpLocked(link, a, AvdtpStart);
     }
 
-    // AAP messages from the AirPods that decide about the stream (after the L2CAP header): connected devices (0x2E), the
-    // device that plays (0x0E), and the report that this PC owns the connection (0x09, setting 0x06 = 1).
     private void OnSharedMessageLocked(Link link, ReadOnlySpan<byte> p)
     {
         if (!AppleIdentity || p.Length < 9 || p[0] != 0x04 || p[2] != 0x04 || p[5] != 0)
@@ -226,7 +204,6 @@ internal sealed partial class HciProxy
         }
         if (p[4] == 0x2E)
         {
-            // 8 bytes per device: address, state (0 = gone, though still listed), flags.
             int connected = 0;
             for (int i = 0, at = 9; i < p[8] && at + 8 <= p.Length; i++, at += 8)
             {
@@ -252,8 +229,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    // This PC owns the connection and Windows streams, but the AirPods do not play it (they dropped the stream when the
-    // ownership moved): suspended and started again. Their answer to the SUSPEND tells which of the two is needed.
     private async Task CheckOwnedStreamAsync(Link link, int hold)
     {
         await Task.Delay(OwnershipReportTimeout).ConfigureAwait(false);
@@ -270,7 +245,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    // The app asks for the ownership: the AirPods' report normally follows within 100 ms.
     private void NoteOwnershipRequestLocked(Link link, ReadOnlySpan<byte> p)
     {
         if (link.HeldForOther && p.Length >= 8 && p[0] == 0x04 && p[2] == 0x04 && p[4] == 0x09 && p[5] == 0 && p[6] == 0x06 && p[7] == 1)
@@ -284,7 +258,6 @@ internal sealed partial class HciProxy
         await Task.Delay(OwnershipReportTimeout).ConfigureAwait(false);
         lock (_gate)
         {
-            // Not when the other device took the audio again meanwhile.
             if (_links.TryGetValue(link.Handle, out Link? current) && current == link && link.HoldId == hold)
             {
                 GiveBackA2dpLocked(link, "no ownership report");
@@ -292,7 +265,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    // Stream changes on the AVDTP signaling channel, either direction (bytes after the L2CAP header).
     private void LogAvdtp(Link link, string from, ReadOnlySpan<byte> data)
     {
         if (!AppleIdentity || data.Length < 2 || (data[0] & 0x0C) != 0 || (data[1] & 0x3F) is not (AvdtpOpen or AvdtpStart or AvdtpClose or AvdtpSuspend or 0x0A))

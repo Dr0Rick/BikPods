@@ -2,26 +2,19 @@ using System.Buffers.Binary;
 
 namespace WPods.Service;
 
-/// <summary>What the radio link needs to stream a voice link of ours: its SCO handle and packet shape.</summary>
 internal sealed record VoiceLinkInfo(int Handle, int TxLength, bool Transparent);
 
-/// <summary>One eSCO setup to try: HFP codec and the Setup_Synchronous_Connection parameters for it.</summary>
 internal readonly record struct VoiceAttempt(int Codec, uint Bandwidth, ushort MaxLatency, ushort VoiceSetting, byte Retransmission, ushort PacketTypes);
 
 internal enum VoiceStep
 {
-    /// <summary>+BCS sent, waiting for the AirPods' AT+BCS.</summary>
     Selecting,
-    /// <summary>Setup_Synchronous_Connection sent.</summary>
     Setting,
-    /// <summary>The link is up; waiting for its first voice data.</summary>
     Checking,
     Up,
-    /// <summary>Disconnect sent.</summary>
     Stopping,
 }
 
-/// <summary>Our voice link on an ACL link, for the app channel that asked for it.</summary>
 internal sealed class VoiceLink(AapChannel owner, List<VoiceAttempt> attempts)
 {
     public AapChannel Owner { get; } = owner;
@@ -32,35 +25,19 @@ internal sealed class VoiceLink(AapChannel owner, List<VoiceAttempt> attempts)
     public int Slots;
     public int RxLength;
     public int TxLength;
-    /// <summary>Bumped on every step, so a timer of an earlier step does nothing.</summary>
     public int Generation;
-    /// <summary>The app stopped it while a setup was in flight.</summary>
     public bool StopWanted;
-    /// <summary>Our Disconnect was sent to try the next attempt, not to stop.</summary>
     public bool Retrying;
-    /// <summary>Waiting for the AirPods to suspend Windows' A2DP stream before the first attempt.</summary>
     public bool WaitingForA2dp;
 
     public VoiceAttempt Current => Attempts[Index];
 }
 
-/// <summary>
-/// HD voice (experimental): for AirPods with HD voice on and Windows' Hands-Free off, the service is their Hands-Free
-/// audio gateway and runs the voice link (eSCO) itself, hidden from Windows, so the app gets the voice codecs the
-/// AirPods offer (Apple's LC3 and AAC-ELD ones too) and processes the mic like the AAP stream.
-/// </summary>
 internal sealed partial class HciProxy
 {
-    // Codec preference and eSCO settings: latency and retransmission "don't care" with all packet types let the AirPods
-    // pick the interval for Apple's codecs. A codec's later entries are tried after an earlier one failed.
     private static readonly VoiceAttempt[] VoiceAttempts =
     [
         new(127, 0x1F40, 0xFFFF, 0x0003, 0xFF, 0x003F),
-        // AAC-ELD (128, 129) is off until its 180-byte packets come through an adapter and its framing is known.
-        // new(128, 0x1F40, 0xFFFF, 0x0003, 0xFF, 0x003F),
-        // new(128, 0x3E80, 0xFFFF, 0x0003, 0xFF, 0x003F),
-        // new(129, 0x1F40, 0xFFFF, 0x0003, 0xFF, 0x003F),
-        // new(129, 0x3E80, 0xFFFF, 0x0003, 0xFF, 0x003F),
         new(256, 0x1F40, 0xFFFF, 0x0003, 0xFF, 0x003F),
         new(2, 0x1F40, 0x000D, 0x0003, 0x02, 0x0380),
         new(2, 0x1F40, 0x0008, 0x0003, 0x02, 0x03C8),
@@ -69,26 +46,19 @@ internal sealed partial class HciProxy
         new(1, 0x1F40, 0xFFFF, 0x0060, 0xFF, 0x003F),
     ];
     private static readonly TimeSpan CodecAnswerTimeout = TimeSpan.FromSeconds(2);
-    // A link that carries no data (an adapter that cannot pass its packet size) is given up after this.
     private static readonly TimeSpan FirstVoiceDataTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan[] GatewayRechecks = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(6)];
 
     private Action<byte[]>? _sendCommand;
-    // Opcode of our HCI command waiting for its status (0 = none).
     private int _ownOpcode;
-    // The ACL link our voice link runs on (one at a time).
     private Link? _voiceLink;
 
-    /// <summary>HD voice is on for the pair (set by the engine).</summary>
     public Func<ulong, bool> HdVoiceOn { get; set; } = static _ => false;
 
-    /// <summary>Our voice link came up (its info) or went down (null). Raised under the proxy lock; return at once.</summary>
     public event Action<VoiceLinkInfo?>? VoiceLinkChanged;
 
-    /// <summary>An HCI command of ours waits for its status: Windows' next command waits behind it.</summary>
     public bool OwnCommandPending => Volatile.Read(ref _ownOpcode) != 0;
 
-    /// <summary>Sets what sends our own HCI commands (opcode + length + parameters); null when the radio is detached.</summary>
     public void SetCommandSender(Action<byte[]>? send)
     {
         lock (_gate)
@@ -100,7 +70,6 @@ internal sealed partial class HciProxy
 
     public void OwnCommandSent(ushort opcode) => Volatile.Write(ref _ownOpcode, opcode);
 
-    /// <summary>HD voice was switched for the pair: a link that is up starts or ends its Hands-Free session.</summary>
     public void HdVoiceChanged(ulong address)
     {
         lock (_gate)
@@ -112,14 +81,12 @@ internal sealed partial class HciProxy
             }
             CheckGatewayLocked(address);
         }
-        // Windows' Hands-Free state follows the app's change a moment later.
         foreach (TimeSpan delay in GatewayRechecks)
         {
             _ = RecheckGatewayAsync(address, delay);
         }
     }
 
-    /// <summary>0xF1 (start/stop), 0xF2 (downlink data) or 0xF3 (silent unit) from the app on its AAP channel.</summary>
     public void OnVoiceMessage(AapChannel ch, ReadOnlySpan<byte> message)
     {
         switch (message[0])
@@ -150,7 +117,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    /// <summary>Uplink payloads of our voice link (radio link's iso thread).</summary>
     public void OnVoiceIn(int handle, ReadOnlySpan<byte> payload)
     {
         lock (_gate)
@@ -173,7 +139,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    /// <summary>The next <paramref name="length"/> bytes to send on our voice link (radio link's iso thread).</summary>
     public byte[] TakeVoiceOut(int length)
     {
         AapChannel? owner;
@@ -184,13 +149,10 @@ internal sealed partial class HciProxy
         return owner?.TakeDownlink(length) ?? new byte[length];
     }
 
-    // Never several tries a second: refused tries in a row can leave the AirPods refusing Hands-Free until they are put
-    // back in their case.
     private static readonly TimeSpan[] GatewayRetryDelays =
         [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(16), TimeSpan.FromSeconds(30)];
     private static readonly TimeSpan GatewayRecheckDelay = TimeSpan.FromSeconds(1);
 
-    // Our Hands-Free channel ended (declined, refused or closed): with HD voice on, ours is tried again after a pause.
     private void DeclineEndedLocked(Link link, HandsFreeDecline decline)
     {
         link.Decline = null;
@@ -200,7 +162,6 @@ internal sealed partial class HciProxy
         }
         if (decline.Gateway is null)
         {
-            // HD voice came on while the startup decline ran.
             _ = RecheckGatewayAsync(link.Address, GatewayRecheckDelay);
             return;
         }
@@ -214,11 +175,9 @@ internal sealed partial class HciProxy
         _ = RecheckGatewayAsync(link.Address, delay);
     }
 
-    // Other rechecks (HD voice change, Windows' channel closing) wait for the pause too.
     private static void HoldGatewayLocked(Link link, TimeSpan delay) =>
         link.GatewayNotBefore = Math.Max(link.GatewayNotBefore, Environment.TickCount64 + (long)delay.TotalMilliseconds);
 
-    // Windows' own RFCOMM (Hands-Free) channels on the link: ours starts only once they are gone.
     private void NoteWindowsRfcommLocked(Link link, ReadOnlySpan<byte> sig)
     {
         for (int at = 0; at + 4 <= sig.Length;)
@@ -231,7 +190,6 @@ internal sealed partial class HciProxy
             {
                 case 0x02 when d.Length >= 4:
                     {
-                        // A new request reusing an id or CID: what is still noted under it is a refused request's.
                         ushort cid = BinaryPrimitives.ReadUInt16LittleEndian(d[2..]);
                         foreach ((ushort remote, ushort local) in link.RfcommAnswered)
                         {
@@ -251,7 +209,6 @@ internal sealed partial class HciProxy
                         }
                         break;
                     }
-                // Windows answers the AirPods' channel ("pending" comes first): DCID is Windows' end, SCID theirs.
                 case 0x03 when d.Length >= 6 && BinaryPrimitives.ReadUInt16LittleEndian(d[4..]) != 1
                     && link.RfcommIncoming.Remove(BinaryPrimitives.ReadUInt16LittleEndian(d[2..])):
                     if (BinaryPrimitives.ReadUInt16LittleEndian(d[4..]) == 0)
@@ -259,15 +216,12 @@ internal sealed partial class HciProxy
                         AddWindowsRfcommLocked(link, BinaryPrimitives.ReadUInt16LittleEndian(d));
                     }
                     break;
-                // Windows configures the channel the AirPods accepted: DCID is their end.
                 case 0x04 when d.Length >= 2 && link.RfcommAnswered.Remove(BinaryPrimitives.ReadUInt16LittleEndian(d), out ushort windows):
                     AddWindowsRfcommLocked(link, windows);
                     break;
                 case 0x06 when d.Length >= 4:
                     RemoveWindowsRfcommLocked(link, BinaryPrimitives.ReadUInt16LittleEndian(d[2..]));
                     break;
-                // Windows answers the AirPods' Disconnection Request (DCID is Windows' end). Also catches a request missed
-                // inbound, where only the first command of a PDU passed on whole is noted.
                 case 0x07 when d.Length >= 2:
                     RemoveWindowsRfcommLocked(link, BinaryPrimitives.ReadUInt16LittleEndian(d));
                     break;
@@ -276,13 +230,10 @@ internal sealed partial class HciProxy
         }
     }
 
-    /// <summary>One inbound L2CAP signaling command for Windows (at least 4 data bytes): the AirPods' side of Windows' RFCOMM.</summary>
     private void NoteInboundRfcommLocked(Link link, byte code, byte id, ReadOnlySpan<byte> d)
     {
         switch (code)
         {
-            // The AirPods answer Windows' request. Their result lies past the bytes seen here: the channel counts once
-            // Windows configures it (refusals name no CID).
             case 0x03 when BinaryPrimitives.ReadUInt16LittleEndian(d) is var remote and not 0 && link.RfcommRequests.Remove(id, out ushort windows):
                 link.RfcommAnswered[remote] = windows;
                 break;
@@ -324,7 +275,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    // Starts our Hands-Free session where HD voice is on and Windows' Hands-Free off, ends it where HD voice went off.
     private void CheckGatewayLocked(ulong address)
     {
         if (FindLinkLocked(address) is not { AapDevice: true } link)
@@ -345,11 +295,9 @@ internal sealed partial class HciProxy
         }
         if (link.WindowsRfcomm.Count > 0)
         {
-            // Rechecked once Windows' channel closed (RemoveWindowsRfcommLocked).
             Log.Info("hfp", $"{address:X12}: HD voice: waiting for Windows' Hands-Free to close");
             return;
         }
-        // The recheck scheduled for the end of the pause may fire a timer tick early.
         if (Environment.TickCount64 < link.GatewayNotBefore - 50)
         {
             return;
@@ -394,8 +342,6 @@ internal sealed partial class HciProxy
         }
     }
 
-    // Each reply gives back the credits of the AirPods' frames received since the last one; a reply longer than the
-    // negotiated frame size (AT+CIND=?) goes in several frames.
     private void SendGatewayLocked(Link link, HandsFreeDecline hf, byte[] text)
     {
         for (int at = 0; at < text.Length; at += Rfcomm.MaxFrame)
@@ -421,7 +367,6 @@ internal sealed partial class HciProxy
         }
         if (link.Decline is not { Gateway: { } ag } || !ag.Connected)
         {
-            // Started once Hands-Free is connected.
             link.VoiceWanted = ch;
             Log.Info("hfp", $"{link.Address:X12}: voice link wanted, Hands-Free not connected yet");
             return;
@@ -432,7 +377,6 @@ internal sealed partial class HciProxy
             ch.SendVoiceState(2, 0, 0, 0, 0);
             return;
         }
-        // CVSD is mandatory for every Hands-Free device, the others only when the AirPods listed them.
         var attempts = new List<VoiceAttempt>();
         foreach (VoiceAttempt a in VoiceAttempts)
         {
@@ -515,7 +459,6 @@ internal sealed partial class HciProxy
 
     private void SendOwnCommandLocked(byte[] command) => _sendCommand?.Invoke(command);
 
-    // Moves to the next attempt: the same codec's next settings, or (sameCodec false) the next codec.
     private void NextAttemptLocked(Link link, VoiceLink v, bool sameCodec)
     {
         int codec = v.Current.Codec;
@@ -542,7 +485,6 @@ internal sealed partial class HciProxy
             Log.Info("hfp", $"{link.Address:X12}: codec {v.Current.Codec}: {why}");
             if (v.Step == VoiceStep.Checking)
             {
-                // The link carries nothing (e.g. packets larger than the adapter passes): closed, then the next one.
                 v.Retrying = true;
                 DisconnectVoiceLocked(v);
                 return;
@@ -581,7 +523,6 @@ internal sealed partial class HciProxy
                 v.StopWanted = true;
                 break;
             case VoiceStep.Stopping:
-                // A retry's Disconnect is in flight: the link ends once it is down instead of trying the next.
                 v.Retrying = false;
                 break;
             case VoiceStep.Selecting:
@@ -613,8 +554,6 @@ internal sealed partial class HciProxy
         v.Owner.SendVoiceState(state, v.Index < v.Attempts.Count ? v.Current.Codec : 0, 0, 0, 0);
     }
 
-    // Our command's status, our link's Synchronous_Connection_Complete and Disconnection_Complete: consumed (Windows
-    // never asked for them). Null = handled here.
     private byte[]? OnVoiceEventLocked(byte[] e)
     {
         int answered = e[0] == 0x0F && e.Length >= 6 ? BinaryPrimitives.ReadUInt16LittleEndian(e.AsSpan(4))
@@ -674,13 +613,11 @@ internal sealed partial class HciProxy
         return e;
     }
 
-    /// <summary>Our command could not be written to the radio: handled as refused.</summary>
     public void OwnCommandFailed(ushort opcode)
     {
         lock (_gate)
         {
             Volatile.Write(ref _ownOpcode, 0);
-            // Unspecified Error.
             OnOwnStatusLocked(opcode, 0x1F);
         }
     }

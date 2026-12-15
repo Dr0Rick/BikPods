@@ -33,7 +33,6 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
     desc: 'windows.handsFreeDesc',
     onChange: hostToggle('disableHandsFree'),
   });
-  // Windows takes a few seconds to apply a change, so a spinner takes the switch's place meanwhile.
   const handsFreeSwitch = handsFree.row.lastElementChild as HTMLElement;
   const handsFreeSpin = (
     <span
@@ -245,7 +244,6 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
     setText(forDevice, t('windows.forDevice', { name: d.name }));
     const caps = capsOf(d);
     const hdVoiceOffered = caps.has('hdVoice');
-    // HD voice keeps Windows' Hands-Free off.
     const hdVoiceOn = hdVoiceOffered && d.host.hdVoice;
     const applying = store.handsFreeApplying.has(d.id);
     renderHost(
@@ -257,14 +255,12 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
     setHidden(handsFreeSpin, !applying);
     setHidden(hdVoice.row, !hdVoiceOffered);
     renderHost(hdVoice, d.host.hdVoice, locked || applying);
-    // Only while Hands-Free mode is off and nothing else carries the mic.
     setHidden(
       handsFreeNoteRow,
       !caps.has('noStereoMic') || hdVoiceOn || !d.host.disableHandsFree,
     );
     renderHost(latency, d.host.lowLatency, locked);
     setHidden(latencyNote, !d.host.lowLatency);
-    // Only for a pair whose mic comes through WPods.
     setHidden(latencyMic.row, caps.has('noStereoMic') && !hdVoiceOn);
     renderHost(latencyMic, d.host.lowLatencyMic, locked);
     setHidden(latencyMicNote, !d.host.lowLatencyMic || hdVoiceOn);
@@ -278,7 +274,6 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
   };
 
   const renderUpdate = (): void => {
-    // Updates are off in this build (Brand.UpdatesEnabled), so only the version shows.
     setText(versionText, t('update.version', { version: store.update.version }));
   };
 

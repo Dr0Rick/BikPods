@@ -2,15 +2,9 @@ using WPods.Core;
 
 namespace WPods.Audio;
 
-/// <summary>
-/// HD voice uplink of one voice link to mono 48 kHz float: splits the service's 0x05 data into the codec's units,
-/// decodes them, conceals lost ones and makes the downlink's silent unit. Mic thread only.
-/// </summary>
 internal sealed unsafe class VoiceDecoder : IDisposable
 {
     internal const int OutputRate = FfmpegDecoder.OutputRate;
-    // HFP codec IDs. 127: one LC3 unit per 60-byte packet every 7.5 ms; 256: the same units spread over 160-byte
-    // packets every 20 ms, not aligned to them. 128 and 129 are believed to be AAC-ELD.
     internal const ushort CodecCvsd = 1;
     internal const ushort CodecMsbc = 2;
     internal const ushort CodecLc3 = 127;
@@ -18,32 +12,25 @@ internal sealed unsafe class VoiceDecoder : IDisposable
     private const ushort CodecAacEldAlt = 129;
     internal const ushort CodecLc3Spread = 256;
 
-    // Units of [u8 sequence][u8 length][frame]; LC3 frames are 7.5 ms, 58 bytes, 24 kHz codec rate (undocumented).
     internal const int UnitHeader = 2;
     internal const int Lc3FrameUs = 7500;
     internal const int Lc3Rate = 24_000;
     internal const int Lc3FrameBytes = 58;
     internal const int Lc3FrameSamples = Lc3FrameUs * OutputRate / 1_000_000;
-    // mSBC packet: H2 header (0x01 + sequence byte), 57-byte frame (sync 0xAD), 1 pad byte; 120 samples at 16 kHz.
     internal const int MsbcRate = 16_000;
     internal const int MsbcFrameBytes = 57;
     internal const int MsbcPacketBytes = UnitHeader + MsbcFrameBytes + 1;
     private const int MsbcSamples = 120 * OutputRate / MsbcRate;
-    // CVSD comes as linear s16le 8 kHz PCM (the service has the controller convert it), resampled in chunks.
     internal const int CvsdRate = 8_000;
     private const int CvsdChunkBytes = 320;
-    // Longer gaps are a stall or dropped backlog, not radio loss: concealing them would only add delay.
     private const int MaxConcealUnits = 8;
-    // AAC-ELD: core rate; units each candidate config must decode before it is picked; packets logged per link.
     private const int AacEldRate = 24_000;
     private const int ProbeUnits = 4;
     private const int LoggedPackets = 8;
     private const int LoggedBytes = 64;
     private const int MaxUnitBytes = 512;
-    // One 0x05 message (the AAP pipe's read buffer) plus a partial unit left from the previous one.
     private const int BufferBytes = 65536 + MaxUnitBytes;
 
-    // mSBC frame of 16 kHz silence.
     private static ReadOnlySpan<byte> MsbcSilence =>
     [
         0xAD, 0x00, 0x00, 0xC5, 0x00, 0x00, 0x00, 0x00, 0x77, 0x6D, 0xB6, 0xDD, 0xDB, 0x6D, 0xB7, 0x76, 0xDB, 0x6D, 0xDD,
@@ -56,7 +43,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
     private readonly byte[] _buffer = new byte[BufferBytes];
     private int _start;
     private int _end;
-    // The unit taken from the buffer (with its header, if any), decoded once the units lost before it are concealed.
     private readonly byte[] _unit;
     private int _unitLength;
     private int _header;
@@ -65,10 +51,7 @@ internal sealed unsafe class VoiceDecoder : IDisposable
     private int _nextSequence = -1;
     private nint _lc3;
     private FfmpegDecoder? _ffmpeg;
-    // Samples of one decoded unit at 48 kHz: the length of a concealed one.
     private int _frameSamples;
-    // AAC-ELD: units carry the [sequence][length] header (decided from the first packet); units for the config probe,
-    // null once it ran.
     private bool? _framed;
     private List<byte[]>? _probe = [];
     private int _loggedPackets;
@@ -118,7 +101,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
                     _silence = link.PacketOut > 0 ? new byte[link.PacketOut] : null;
                     break;
                 case Kind.AacEld:
-                    // The config is picked from the first units; the silence is the quietest uplink unit.
                     break;
             }
         }
@@ -131,7 +113,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         Log.Info("voice", $"codec {link.Codec} ({kind}{(kind == Kind.AacEld ? ", experimental" : "")}): interval {link.Interval} slots, packets {link.PacketIn} in / {link.PacketOut} out");
     }
 
-    /// <summary>Null for a codec WPods does not decode (logged). Throws when the native decoder cannot load.</summary>
     public static VoiceDecoder? Create(VoiceLink link)
     {
         Kind? kind = link.Codec switch
@@ -152,7 +133,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
 
     public VoiceLink Link => _link;
 
-    /// <summary>The downlink's silent unit when it changed since the last call (at start; AAC-ELD: a quieter uplink unit).</summary>
     public byte[]? TakeSilence()
     {
         if (!_silenceChanged)
@@ -163,7 +143,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         return _silence;
     }
 
-    /// <summary>Appends one 0x05 message; <see cref="Next"/> then decodes it unit by unit.</summary>
     public void Push(ReadOnlySpan<byte> data)
     {
         if (_kind == Kind.AacEld)
@@ -182,7 +161,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         _end += data.Length;
     }
 
-    /// <summary>Decodes or conceals the next unit into <paramref name="output"/> (room for 1536 samples); 0 when no whole unit is left.</summary>
     public int Next(Span<float> output)
     {
         while (true)
@@ -227,7 +205,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         Log.Info("voice", $"codec {_link.Codec} ended: {_units} units, {_lost} lost ({_concealed} concealed), {_errors} decode errors, {_skippedBytes} bytes skipped, {_samples * 1000 / OutputRate} ms decoded");
     }
 
-    // Moves the next whole unit from the buffer to _unit (_held) and counts the units lost before it (_conceal).
     private bool TakeUnit() => _kind switch
     {
         Kind.Lc3 => TakeFramed(Lc3FrameBytes),
@@ -237,7 +214,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         _ => TakeBytes(Math.Min(_end - _start, CvsdChunkBytes) & ~1),
     };
 
-    // [sequence][length][payload] units; length 0 = any. A byte that cannot start a unit is skipped.
     private bool TakeFramed(int length)
     {
         while (_end - _start >= UnitHeader)
@@ -270,7 +246,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         return true;
     }
 
-    // Finds the next H2 header followed by an mSBC sync byte; the 2-bit H2 sequence shows up to 3 lost packets.
     private bool TakeMsbc()
     {
         while (_end - _start >= UnitHeader + MsbcFrameBytes)
@@ -306,7 +281,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         _units++;
     }
 
-    // Larger jumps than maxLost are a restart of the sequence, not loss.
     private void CountLost(int sequence, int modulo, int maxLost)
     {
         if (_nextSequence >= 0)
@@ -338,7 +312,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         return Conceal(output);
     }
 
-    // LC3 conceals in the decoder; mSBC and AAC-ELD repeat silence; CVSD (PCM) has nothing to conceal.
     private int Conceal(Span<float> output)
     {
         if (_kind == Kind.Lc3 && DecodeLc3([], output) is var samples and >= 0)
@@ -349,7 +322,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         return _frameSamples;
     }
 
-    // An empty frame conceals a lost one.
     private int DecodeLc3(ReadOnlySpan<byte> frame, Span<float> output)
     {
         fixed (byte* data = frame)
@@ -359,7 +331,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         }
     }
 
-    // The first units pick the config; then the quietest unit of the first second becomes the downlink silence.
     private int DecodeAac(ReadOnlySpan<byte> unit, Span<float> output)
     {
         if (_ffmpeg is null)
@@ -404,7 +375,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         }
     }
 
-    // The first candidate that decodes every probe unit without an error wins; the probe's audio is dropped.
     private void PickAacConfig(List<byte[]> units, Span<float> scratch)
     {
         foreach ((string name, byte[] config, int rate) in AacEldCandidates())
@@ -442,7 +412,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         Log.Warn("voice", $"AAC-ELD: no config decodes the first {units.Count} units, uplink not decoded");
     }
 
-    // Mono 24 kHz AAC-ELD with 480- and 512-sample frames, without and then with LD-SBR (dual rate, 48 kHz out).
     private static IEnumerable<(string Name, byte[] Config, int Rate)> AacEldCandidates()
     {
         foreach (bool ldSbr in (bool[])[false, true])
@@ -454,8 +423,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         }
     }
 
-    // AudioSpecificConfig: AOT 39 (escaped), 24 kHz index, mono, ELDSpecificConfig, epConfig 0. The LD-SBR header
-    // holds default values: the AirPods' real one is unknown.
     private static byte[] EldConfig(bool frame480, bool ldSbr)
     {
         ulong bits = 0;
@@ -470,12 +437,10 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         Put(6, 4);
         Put(1, 4);
         Put(frame480 ? 1 : 0, 1);
-        // Section, scalefactor and spectral data resilience off.
         Put(0, 3);
         Put(ldSbr ? 1 : 0, 1);
         if (ldSbr)
         {
-            // ldSbrSamplingRate dual rate, no CRC; sbr_header: amp res 1, start/stop freq 0, xover 0, no extra headers.
             Put(1, 1);
             Put(0, 1);
             Put(1, 1);
@@ -485,7 +450,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
             Put(0, 2);
             Put(0, 2);
         }
-        // ELDEXT_TERM, then epConfig.
         Put(0, 4);
         Put(0, 2);
         int length = (count + 7) / 8;
@@ -508,7 +472,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         return offset == packet.Length && offset > 0;
     }
 
-    // The first packets of each AAC-ELD link, to show its framing.
     private void LogPackets(ReadOnlySpan<byte> data)
     {
         int size = _link.PacketIn > 0 ? _link.PacketIn : data.Length;
@@ -520,7 +483,6 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         }
     }
 
-    // [0][58] + 7.5 ms of encoded silence; null when the encoder fails.
     private static byte[]? Lc3Silence(int frameSamples)
     {
         nint encoder = Native.wpn_lc3_encoder_create(Lc3FrameUs, Lc3Rate, OutputRate);

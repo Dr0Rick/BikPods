@@ -4,19 +4,15 @@ using System.Text;
 
 namespace WPods.Core;
 
-/// <summary>Learned per device over AAP opcode 0x31; used to resolve and decrypt proximity adverts.</summary>
 public sealed record ProximityKeys(byte[] Irk, byte[] EncKey);
 
-/// <summary>AAP packet bytes and the inbound parser.</summary>
 internal static class Aap
 {
-    // Control-setting ids (opcode 0x09).
     public const byte MicSideId = 0x01;
     public const byte EarDetectionId = 0x0A;
     public const byte ListeningModeId = 0x0D;
     public const byte PressSpeedId = 0x17;
     public const byte HoldDurationId = 0x18;
-    /// <summary>Stem press-and-hold cycle bitmask (<see cref="StemModes"/>).</summary>
     public const byte StemModesId = 0x1A;
     public const byte OneBudAncId = 0x1B;
     public const byte ToneVolumeId = 0x1F;
@@ -28,14 +24,10 @@ internal static class Aap
     public const byte HearingAssistId = 0x33;
     public const byte AllowOffId = 0x34;
 
-    // Battery components (0x04 packet); 0x08 = case.
     public const byte HeadphoneComponent = 0x01;
     public const byte RightComponent = 0x02;
     public const byte LeftComponent = 0x04;
 
-    // Media Assist record (opcode 0x53, "PME record"):
-    // 04 00 04 00 53 00, length 84 00, version 02, voice enrolled, calls flag, media flag (01 on, 02 off), then four
-    // eight-float32 curves. Writes send the reported record back with only the two flags changed, as Apple hosts do.
     public const int MediaAssistLength = 140;
     public const int MediaAssistCallsOffset = 10;
     public const int MediaAssistMediaOffset = 11;
@@ -43,18 +35,13 @@ internal static class Aap
     public const byte HeartRateService = 0x54;
     public const byte HeartRateLegacyService = 0x13;
 
-    private const uint Header = 0x00040004; // 04 00 04 00
+    private const uint Header = 0x00040004;
     private const ushort KeysOpcode = 0x31;
 
     public static readonly byte[] Handshake = [0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     public static readonly byte[] FeatureFlags = [0x04, 0x00, 0x04, 0x00, 0x4D, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-    /// <summary>
-    /// 0x0F notification filter. Byte 3 (packet byte 8) tells the buds the host's Ear detection setting like Apple
-    /// hosts do: FF = on, FD = off.
-    /// </summary>
     public static byte[] RequestNotifications(bool earDetection) =>
         [0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, earDetection ? (byte)0xFF : (byte)0xFD, 0xFF];
-    /// <summary>Key mask 0x0005 = IRK | ENC_KEY; reply opcode 0x31.</summary>
     public static readonly byte[] RequestKeys = [0x04, 0x00, 0x04, 0x00, 0x30, 0x00, 0x05, 0x00];
 
     public static readonly byte[] HeartRateConnectService0 = [0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
@@ -65,20 +52,16 @@ internal static class Aap
 
     public static byte Bool(bool on) => on ? (byte)0x01 : (byte)0x02;
 
-    /// <summary>Only Off / NC / Transparency / Adaptive bits, at least two of them.</summary>
     public static bool IsValidStemModes(StemModes modes) =>
         (modes & ~(StemModes.Off | StemModes.NoiseCancellation | StemModes.Transparency | StemModes.Adaptive)) == 0
         && BitOperations.PopCount((uint)modes) >= 2;
 
     public static byte[] Setting(byte id, byte value, byte extra = 0x00) => [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, id, value, extra, 0x00, 0x00];
 
-    /// <summary>0x1F: byte 8 = 0x50 (live: 09 00 1F 50 50 00 00).</summary>
     public static byte[] ToneVolume(byte volume) => Setting(ToneVolumeId, volume, 0x50);
 
-    /// <summary>0x2C: byte 7 = enrolled (always 01 when sent), byte 8 = enabled.</summary>
     public static byte[] HearingAid(bool on) => Setting(HearingAidId, 0x01, Bool(on));
 
-    /// <summary>A reported 0x53 record with the calls and media flags set; every other byte unchanged.</summary>
     public static byte[] MediaAssist(ReadOnlySpan<byte> record, bool calls, bool media)
     {
         byte[] packet = record.ToArray();
@@ -94,11 +77,9 @@ internal static class Aap
         (byte)periodUs, (byte)(periodUs >> 8), (byte)(periodUs >> 16), (byte)(periodUs >> 24),
     ];
 
-    /// <summary>True for a 0x09 control-setting packet.</summary>
     public static bool IsSetting(ReadOnlySpan<byte> p) =>
         p.Length >= 8 && BinaryPrimitives.ReadUInt32LittleEndian(p) == Header && p[4] == 0x09 && p[5] == 0x00;
 
-    /// <summary>Applies one inbound packet to <paramref name="state"/>; returns what changed.</summary>
     public static DeviceChange Apply(ReadOnlySpan<byte> p, DeviceState state)
     {
         if (p.Length < 6 || BinaryPrimitives.ReadUInt32LittleEndian(p) != Header)
@@ -112,7 +93,6 @@ internal static class Aap
             case 0x06:
                 return p.Length >= 8 ? ApplyEar(p, state) : DeviceChange.None;
             case 0x08:
-                // Bud role (apple-wireshark AACP dissector): 01 = left is primary, 02 = right is primary.
                 return p.Length >= 7 && p[6] is 0x01 or 0x02
                     ? state.SetPrimaryPod(p[6] == 0x01 ? LeftComponent : RightComponent, fromBudRole: true)
                     : DeviceChange.None;
@@ -145,7 +125,6 @@ internal static class Aap
         }
     }
 
-    /// <summary>Parses the 0x31 reply: count, then {type u16, length u16, key} entries.</summary>
     public static bool TryParseKeys(ReadOnlySpan<byte> p, out ProximityKeys? keys)
     {
         keys = null;
@@ -190,7 +169,6 @@ internal static class Aap
     private static DeviceChange ApplyBattery(ReadOnlySpan<byte> p, DeviceState state)
     {
         bool changed = false;
-        // The first pod component in the packet is the primary bud.
         byte firstPod = 0;
         int count = p[6];
         for (int i = 0; i < count; i++)
@@ -201,7 +179,6 @@ internal static class Aap
                 break;
             }
             byte level = p[offset + 2];
-            // Level FF = component absent; status 04 = disconnected (level meaningless); 01/05 = charging.
             Battery battery = level == 0xFF
                 ? default
                 : p[offset + 3] switch
@@ -221,7 +198,6 @@ internal static class Aap
         return firstPod == 0 ? change : change | state.SetPrimaryPod(firstPod, fromBudRole: false);
     }
 
-    // Length 0x84, version 02 and enrolled/calls/media bytes 00..02; other 0x53 messages are ignored.
     private static bool IsMediaAssistRecord(ReadOnlySpan<byte> p) =>
         p.Length == MediaAssistLength && p[6] == 0x84 && p[7] == 0x00 && p[8] == 0x02
         && p[9] <= 2 && p[MediaAssistCallsOffset] <= 2 && p[MediaAssistMediaOffset] <= 2;
@@ -239,7 +215,6 @@ internal static class Aap
         return DeviceChange.Ear;
     }
 
-    // 04 = bud in motion (transitional): keep the previous state.
     private static EarStatus? Ear(byte value, EarStatus? previous) => value switch
     {
         0x00 => EarStatus.InEar,
@@ -250,7 +225,6 @@ internal static class Aap
         _ => EarStatus.Unknown,
     };
 
-    /// <summary>Applies a 0x09 setting packet (inbound, or one WPods wrote) without recording capabilities.</summary>
     public static DeviceChange ApplySetting(ReadOnlySpan<byte> p, DeviceState state)
     {
         byte id = p[6];
@@ -273,7 +247,6 @@ internal static class Aap
         }
     }
 
-    // Setting ids: 0x2E AUTO_ANC_STRENGTH, 0x30 HRM_STATE.
     private static DeviceCapabilities CapabilityOf(byte id, byte value) => id switch
     {
         ListeningModeId when value == (byte)ListeningMode.Adaptive => DeviceCapabilities.ListeningMode | DeviceCapabilities.Adaptive,
@@ -295,7 +268,6 @@ internal static class Aap
 
     private static DeviceChange ApplyDeviceInfo(ReadOnlySpan<byte> p, DeviceState state)
     {
-        // Strings start at offset 11 (bytes 6..10 undecoded): name, model number, manufacturer, serial, ...
         ReadOnlySpan<byte> rest = p[11..];
         string name = NextString(ref rest);
         string modelNumber = NextString(ref rest);
@@ -321,8 +293,6 @@ internal static class Aap
         rest = end < rest.Length ? rest[(end + 1)..] : default;
         return value;
     }
-
-    // ---- Heart rate (0x17 RTBuddy frame with a protobuf payload) ----
 
     private const int MaxProtoLength = 16 * 1024;
     private const int MaxProtoFields = 96;
@@ -388,7 +358,6 @@ internal static class Aap
         return false;
     }
 
-    // A message whose field 1 is a heart-rate service (19, 20, 84) carrying the reading in field 3.
     private static bool FindCommand(ReadOnlySpan<byte> data, int depth, out byte bpm, out byte confidence)
     {
         bpm = 0;
@@ -486,7 +455,6 @@ internal static class Aap
         return true;
     }
 
-    /// <summary>Reads one protobuf field at <paramref name="pos"/>; false at the end or on malformed data.</summary>
     private static bool ReadField(ReadOnlySpan<byte> data, ref int pos, out int number, out int wire, out ulong scalar, out ReadOnlySpan<byte> bytes)
     {
         number = 0;

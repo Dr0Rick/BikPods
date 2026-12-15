@@ -1,7 +1,3 @@
-/* Build-time JSX -> DOM transform (dev only, never shipped). See README.md for the authoring rules.
-   An esbuild plugin runs every .tsx file through a TypeScript custom transformer that replaces each JSX
-   tree with straight-line DOM code (createElement / createElementNS, attribute sets, append, listeners),
-   prints the result as plain TypeScript and hands it to esbuild with the `ts` loader. */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
@@ -22,7 +18,6 @@ const SVG_TAGS = new Set([
 const LABEL_TEXT = '__lText';
 const LABEL_ATTR = '__lAttr';
 
-/* JSX text whitespace, the same rule as React/Babel: lines are trimmed, blank lines dropped, joined by a space. */
 const cleanText = (raw) => {
   const lines = raw.split(/\r\n|\n|\r/);
   let lastNonEmpty = 0;
@@ -51,7 +46,6 @@ const isJsx = (node) =>
   ts.isJsxElement(node) ||
   ts.isJsxSelfClosingElement(node) ||
   ts.isJsxFragment(node);
-/* Parentheses and type assertions (`<div /> as HTMLDivElement`) around a JSX root; types are erased anyway. */
 const unwrap = (node) => {
   let n = node;
   while (
@@ -110,7 +104,6 @@ const createTransformer = (sf, i18nSpecifier) => (ctx) => {
     return value;
   };
 
-  /* Emits the statements that build `node` into `out`; returns the identifier holding the built node. */
   const build = (node, out) => {
     if (ts.isJsxFragment(node)) {
       fail(node, 'fragments are not supported; return one root element');
@@ -279,7 +272,6 @@ const createTransformer = (sf, i18nSpecifier) => (ctx) => {
     return id;
   };
 
-  /* A JSX tree in expression position: arrow IIFE, or the enclosing statement list when there is one. */
   const inStatementList = (node) =>
     ts.isBlock(node.parent) ||
     ts.isSourceFile(node.parent) ||
@@ -403,8 +395,6 @@ const createTransformer = (sf, i18nSpecifier) => (ctx) => {
   };
 };
 
-/* Transforms one .tsx source to TypeScript without JSX. `i18nModule`: absolute path of the module exporting
-   bindText(key) and bindAttr(el, attr, key), imported automatically when `l:` attributes are used. */
 export const transformJsx = (source, fileName, i18nModule) => {
   const sf = ts.createSourceFile(
     fileName,

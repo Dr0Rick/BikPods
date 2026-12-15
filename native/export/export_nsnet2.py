@@ -1,12 +1,3 @@
-# Graph surgery on Microsoft's NSNet2 DNS-Challenge baseline ONNX models (nsnet2-20ms-baseline.onnx = 16 kHz,
-# nsnet2-20ms-48k-baseline.onnx = 48 kHz) for frame-by-frame streaming in Audio\Onnx\NsNet2Stage.cs.
-# Upstream the two GRU layers start every call from zeros (initial_h = ConstantOfShape) and keep their final state
-# internal. Here each GRU's initial_h becomes graph input h<i>_in and its Y_h output becomes graph output h<i>_out
-# (shape [1, 1, hidden]), the nodes that only built the zero state are removed, and all shapes are made static for one
-# frame per call (input / output [1, 1, bins]). Weights and every other node are unchanged.
-# Check: the streamed model (one frame per call, state fed back) reproduces the upstream model run on the whole
-# sequence (max abs difference above 1e-4 fails the export; out .onnx is written only after the check passed).
-# Usage: python export_nsnet2.py <upstream .onnx> <out .onnx>
 import os
 import sys
 
@@ -14,7 +5,6 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 from onnx import TensorProto, helper
-
 
 def main():
     src, out_path = sys.argv[1], sys.argv[2]
@@ -41,7 +31,6 @@ def main():
         for size in (1, 1, bins):
             dims.add().dim_value = size
 
-    # Drop nodes whose outputs nothing uses any more (the zero-state builders).
     while True:
         used = {name for node in graph.node for name in node.input} | {o.name for o in graph.output}
         dead = [n for n in graph.node if not any(o in used for o in n.output)]
@@ -54,12 +43,9 @@ def main():
         graph.initializer.remove(init)
     del graph.value_info[:]
     onnx.checker.check_model(model)
-    # Saved under a temporary name and renamed only after the check passed: export-models.ps1 skips the export when
-    # out_path exists, so out_path must never hold an unchecked model.
     tmp_path = out_path + ".tmp"
     onnx.save(model, tmp_path)
     try:
-        # Check against the upstream model on a 200-frame log-power feature sequence.
         rng = np.random.default_rng(0)
         frames = 200
         feat = np.log10(np.maximum((rng.standard_normal((1, frames, bins)) * 0.1) ** 2, 1e-12)).astype(np.float32)
@@ -80,7 +66,6 @@ def main():
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
-
 
 if __name__ == "__main__":
     main()

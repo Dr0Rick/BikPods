@@ -1,9 +1,5 @@
 namespace WPods.Audio.Enhance;
 
-/// <summary>
-/// Feed-forward downward compressor: RMS detector (10 ms), soft knee, gain smoothed in dB with separate attack and
-/// release. No look-ahead, no latency.
-/// </summary>
 internal sealed class Compressor : IMicStage
 {
     private readonly float _thresholdDb;
@@ -12,7 +8,6 @@ internal sealed class Compressor : IMicStage
     private readonly float _detect = Level.Coefficient(10f);
     private readonly float _attack;
     private readonly float _release;
-    // Detector power at the start of the knee; at or below it the target gain is 0 dB.
     private readonly float _kneeStartPower;
     private float _power;
     private float _gainDb;
@@ -35,7 +30,6 @@ internal sealed class Compressor : IMicStage
         }
     }
 
-    /// <summary>Compresses one sample.</summary>
     private float Process(float x)
     {
         _power = x * x + _detect * (_power - x * x);

@@ -2,14 +2,12 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Audio;
 
-/// <summary>The level playing now on Windows' default output, whichever device that is.</summary>
 internal static class OutputMeter
 {
     private const int ERender = 0;
     private const int EMultimedia = 1;
     private const int ClsCtxAll = 0x17;
 
-    /// <summary>Peak 0..1 of the last audio period; 0 without an output. Call from a thread-pool (MTA) thread.</summary>
     public static float Peak()
     {
         object? enumerator = null;
@@ -28,7 +26,6 @@ internal static class OutputMeter
         }
         catch (COMException)
         {
-            // The output went away between the calls.
             return 0;
         }
         finally

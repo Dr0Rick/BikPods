@@ -4,7 +4,6 @@ using System.ServiceProcess;
 using Microsoft.Win32;
 using WPods.Service;
 
-// The Windows service when run without arguments, otherwise a command for Setup or the SCM's recovery (see Usage).
 return args.FirstOrDefault() switch
 {
     "--install" => ServiceSetup.Install(start: !args.Contains("--no-start")),
@@ -23,7 +22,6 @@ static int Guard()
     Log.Warn("guard", "the service keeps failing: giving the adapter back to Windows");
     Engine.GuardTripped = true;
     bool restored = Engine.RestoreNative();
-    // Start the service again: it stays native and serves the app's status pipe, so the app can show it and retry.
     try
     {
         using var sc = new ServiceController(ServiceSetup.Name);
@@ -99,7 +97,6 @@ internal sealed class WPodsService : ServiceBase
 
 internal static partial class Timing
 {
-    // 1 ms timer resolution for the mic's 1 ms isochronous pacing.
     public static void BeginPeriod() => _ = timeBeginPeriod(1);
 
     [LibraryImport("winmm.dll")]
@@ -122,7 +119,6 @@ internal static class ServiceSetup
             return r;
         }
         Sc("description", Name, "Runs the Bluetooth adapter for BikPods: the AirPods control channel and the BikPods microphone.");
-        // Restart after 1 s, then 5 s; the third failure within 10 minutes gives the adapter back (--guard).
         if (Sc("failure", Name, "reset=", "600", "actions=", "restart/1000/restart/5000/run/0", "command=", $"{bin} --guard") != 0
             || Sc("failureflag", Name, "1") != 0)
         {
@@ -131,7 +127,6 @@ internal static class ServiceSetup
         Engine.GuardTripped = false;
         Engine.Uninstalling = false;
         Engine.WaitsForRestart = !start;
-        // Off before the restart after Setup: the task may also run while Windows starts, next to the first attach.
         UsbIpServer.SetShutdownTask(false);
         if (!start)
         {
@@ -169,7 +164,7 @@ internal static class ServiceSetup
         }
         catch (InvalidOperationException)
         {
-            return 0; // not installed
+            return 0;
         }
         catch (System.ServiceProcess.TimeoutException e)
         {
@@ -191,9 +186,7 @@ internal static class ServiceSetup
         {
             return 1;
         }
-        // usbip-win2 may stay installed for other devices.
         UsbIpServer.SetShutdownTask(true);
-        // The state stays while an adapter could not be given back: --restore-native needs it.
         if (!Engine.RestoreNative())
         {
             return 1;

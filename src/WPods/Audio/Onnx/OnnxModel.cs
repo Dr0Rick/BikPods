@@ -3,14 +3,6 @@ using System.Text;
 
 namespace WPods.Audio.Onnx;
 
-/// <summary>
-/// One ONNX Runtime session (onnxruntime.dll C API, CPU execution provider) of a streaming model whose tensors are
-/// all float with static shapes (a dynamic dimension counts as 1). Every input and output gets a pinned buffer at
-/// creation (<see cref="Input"/>, <see cref="Output"/>). Convention of every model used here: tensor 0 is the signal,
-/// inputs 1..n are recurrent states that the next <see cref="Run"/> takes from outputs 1..n (same index, same shape;
-/// the buffers are swapped, not copied). States start at zero; <see cref="State"/> exposes them for other initial
-/// values. Models load from the models folder next to the exe. No allocation per <see cref="Run"/>; one caller at a time.
-/// </summary>
 internal sealed unsafe partial class OnnxModel : IDisposable
 {
     private const string ModelFolder = "models";
@@ -22,7 +14,6 @@ internal sealed unsafe partial class OnnxModel : IDisposable
     private const int MemTypeDefault = 0;
     private const int ElementFloat = 1;
 
-    // Slots in the OrtApi function table (append-only ABI, checked against onnxruntime_c_api.h of v1.31.0).
     private const int GetErrorMessageSlot = 2;
     private const int CreateEnvSlot = 3;
     private const int CreateSessionSlot = 7;
@@ -68,8 +59,6 @@ internal sealed unsafe partial class OnnxModel : IDisposable
     private readonly int _outputCount;
     private void* _session;
 
-    /// <param name="fileName">Model file in the models folder next to the exe.</param>
-    /// <param name="intraOpThreads">Threads per operator (1 = run on the caller's thread only).</param>
     public OnnxModel(string fileName, int intraOpThreads = 1)
     {
         string path = Path.Combine(AppContext.BaseDirectory, ModelFolder, fileName);
@@ -107,13 +96,11 @@ internal sealed unsafe partial class OnnxModel : IDisposable
             Check(((delegate* unmanaged<void*, int, void*>)_api[SetGraphOptimizationLevelSlot])(options, GraphOptimizationAll));
             Check(((delegate* unmanaged<void*, int, void*>)_api[SetIntraOpNumThreadsSlot])(options, intraOpThreads));
             Check(((delegate* unmanaged<void*, int, void*>)_api[SetInterOpNumThreadsSlot])(options, 1));
-            // Worker threads sleep between the 10 ms frames instead of spinning on a core.
             fixed (byte* key = "session.intra_op.allow_spinning"u8)
             fixed (byte* value = "0"u8)
             {
                 Check(((delegate* unmanaged<void*, byte*, byte*, void*>)_api[AddSessionConfigEntrySlot])(options, key, value));
             }
-            // Denormals as zero: some models (FRCRN, chunk models) run several times slower on subnormal floats.
             fixed (byte* key = "session.set_denormal_as_zero"u8)
             fixed (byte* value = "1"u8)
             {
@@ -182,16 +169,12 @@ internal sealed unsafe partial class OnnxModel : IDisposable
         }
     }
 
-    /// <summary>Pinned buffer bound to input tensor 0 (the signal); fill it before <see cref="Run"/>.</summary>
     public float[] Input => _buffers[0];
 
-    /// <summary>Pinned buffer bound to output tensor 0 (the signal); read it after <see cref="Run"/>.</summary>
     public float[] Output => _buffers[_inputCount];
 
-    /// <summary>Current buffer of recurrent state input index (1..n); valid until the next <see cref="Run"/>.</summary>
     public float[] State(int index) => _buffers[index];
 
-    /// <summary>Runs the model once, then makes the state outputs the next run's state inputs.</summary>
     public void Run()
     {
         fixed (byte** names = _names)
@@ -210,7 +193,6 @@ internal sealed unsafe partial class OnnxModel : IDisposable
         }
     }
 
-    /// <summary>Custom metadata value of the model, or null when the key is absent.</summary>
     public string? Metadata(string key)
     {
         void* metadata;
@@ -262,7 +244,6 @@ internal sealed unsafe partial class OnnxModel : IDisposable
         }
     }
 
-    /// <summary>Reads the tensor shape of slot i and creates its pinned buffer and OrtValue.</summary>
     private void BindTensor(int i, nuint index, bool input, void* memoryInfo)
     {
         void* typeInfo;

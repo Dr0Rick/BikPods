@@ -5,13 +5,11 @@ using WPods.Nearby;
 
 namespace WPods.Ui;
 
-// Main window and popup lifecycle, init messages, theme.
 internal sealed partial class TrayApp
 {
     private static readonly TimeSpan SuspendAfter = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DestroyAfter = TimeSpan.FromMinutes(10);
 
-    // Match tokens.css bg-window / surface-flyout, so the window never flashes another colour before the page paints.
     private static readonly Color MainLight = Color.FromArgb(0xF2, 0xF2, 0xF4);
     private static readonly Color MainDark = Color.FromArgb(0x1C, 0x1C, 0x1F);
     private static readonly Color PopupLight = Color.FromArgb(0xFB, 0xFB, 0xFC);
@@ -24,16 +22,13 @@ internal sealed partial class TrayApp
     private MainWindow? _main;
     private bool _mainShown;
     private bool _suspendPending;
-    // The main page got its init: a re-show sends only what can change while hidden.
     private bool _mainInitSent;
     private Point? _mainPosition;
     private PopupWindow? _popup;
     private bool _popupShown;
     private double _popupHeight;
-    // No offers: the popup is hidden and kept for the next case open (see ParkPopup).
     private bool _popupParked;
     private bool _popupSuspendPending;
-    // The popup opens on its own, so its WebView2 failure balloon shows once per run.
     private bool _popupFailureShown;
 
     private bool Dark => _prefs.Theme == "dark" || (_prefs.Theme == "auto" && !_appsLight);
@@ -43,8 +38,6 @@ internal sealed partial class TrayApp
     private Color PopupBackground => Dark ? PopupDark : PopupLight;
 
     private Task<CoreWebView2Environment> EnvironmentAsync() => _environment ??= WebPane.CreateEnvironmentAsync();
-
-    // ---- Main window ----
 
     private void ShowMain()
     {
@@ -108,7 +101,6 @@ internal sealed partial class TrayApp
         }
         catch (Exception e)
         {
-            // No usable WebView2: drop the empty window so the next show tries again.
             Log.Error("ui", "main window: WebView2 init failed", e);
             _environment = null;
             if (_main == window)
@@ -130,7 +122,6 @@ internal sealed partial class TrayApp
             _mainPosition = window.Location;
         }
         Log.Info("ui", "main window: hide");
-        // A hotkey being recorded on the page ends with it.
         _hotkeys.Pause(false);
         PostVisibility(window.Pane, false);
         _mainShown = false;
@@ -141,7 +132,6 @@ internal sealed partial class TrayApp
         _hideTimer.Start();
     }
 
-    // Suspends the hidden page after SuspendAfter and destroys the window after DestroyAfter.
     private async void OnHideTimer(object? sender, EventArgs e)
     {
         _hideTimer.Stop();
@@ -189,12 +179,10 @@ internal sealed partial class TrayApp
         }
     }
 
-    // A WebView2 process died and the pane is no longer Ready: rebuild that window's page.
     private void OnPaneFailed(WebPane pane, CoreWebView2ProcessFailedKind kind)
     {
         if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
         {
-            // The cached environment's browser process is gone: the rebuild creates a new one.
             _environment = null;
         }
         _ui.Post(static s =>
@@ -217,13 +205,11 @@ internal sealed partial class TrayApp
             }
             else if (app._osd?.Pane == failed)
             {
-                // The next hotkey creates it again.
                 app.DestroyOsd();
             }
         }, (this, pane));
     }
 
-    /// <summary>Last position, else centred on the primary work area; scaled to that monitor's DPI.</summary>
     private Rectangle MainBounds()
     {
         (Rectangle area, uint dpi) = _mainPosition is { } position ? NativeUi.MonitorAt(position) : NativeUi.PrimaryMonitor();
@@ -291,7 +277,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // Re-show of an initialized page: resends what may have changed while hidden, since hidden sends are dropped.
     private void SendMainRefresh(WebPane pane)
     {
         Array.Clear(_lastSent);
@@ -354,12 +339,9 @@ internal sealed partial class TrayApp
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Kept for this session; the next successful save writes it.
             Log.Warn("ui", $"prefs not saved: {e.Message}");
         }
     }
-
-    // ---- Nearby popup ----
 
     private void UpdatePopup()
     {
@@ -382,20 +364,16 @@ internal sealed partial class TrayApp
         _popupParked = false;
         _popupTimer.Stop();
         window.Pane.SetVisible(true);
-        // Full init: a suspended page may have missed labels, prefs or accent sent while parked.
         if (window.Pane.Ready)
         {
             SendPopupInit();
         }
-        // Card height unchanged since its last report: the page reports no new size, so show at that height.
         if (_popupHeight > 0)
         {
             OnPopupSize(_popupHeight);
         }
     }
 
-    // Hides the popup but keeps its page, so the next case open skips the WebView2 cold start.
-    // The empty offers make the page hide its card and report height 0.
     private void ParkPopup()
     {
         if (_popup is not { } window || _popupParked)
@@ -441,7 +419,6 @@ internal sealed partial class TrayApp
         _popup = window;
         _popupShown = false;
         _popupHeight = 0;
-        // Laid out hidden at a typical height; shown once the page reports its card height.
         (Rectangle area, uint dpi) = NativeUi.PrimaryMonitor();
         float scale = dpi / 96f;
         int width = (int)MathF.Round(PopupWindow.WidthDip * scale);
@@ -463,7 +440,6 @@ internal sealed partial class TrayApp
             _environment = null;
             if (_popup == window)
             {
-                // Dropped so the next offers retry with a new popup.
                 DestroyPopup();
                 if (!_popupFailureShown)
                 {
@@ -497,7 +473,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // Bottom-right corner of the primary work area, which excludes the taskbar.
     private void PlacePopup()
     {
         if (_popup is not { } window || _popupHeight <= 0)
@@ -566,7 +541,6 @@ internal sealed partial class TrayApp
         w.WriteEndArray();
     }
 
-    // Win+Shift+A: the hotkey grants this process the foreground, so the popup may take it.
     private void FocusPopup()
     {
         if (_popup is not { } window || !_popupShown)
@@ -579,8 +553,6 @@ internal sealed partial class TrayApp
         window.Pane.Post(_writer.End());
     }
 
-    // ---- Theme and display ----
-
     private void ApplyTheme()
     {
         Log.Info("ui", $"theme {_prefs.Theme}, dark={Dark}");
@@ -589,7 +561,6 @@ internal sealed partial class TrayApp
         _osd?.SetTheme(PopupBackground, Dark);
     }
 
-    /// <summary>Only the popup and the notification need this; the main page applied the change itself.</summary>
     private void SendPrefsToPopup()
     {
         Utf8JsonWriter w = _writer.Begin("prefs");
@@ -600,7 +571,6 @@ internal sealed partial class TrayApp
         _osd?.Pane.Post(json);
     }
 
-    // Windows app/taskbar mode or accent colour changed.
     private void OnColorsChanged()
     {
         _lightTaskbar = WindowsTheme.TaskbarUsesLight();

@@ -4,10 +4,6 @@ using System.Text;
 
 namespace WPods.Core;
 
-/// <summary>
-/// Always-on diagnostic log in %LOCALAPPDATA%\WPods\logs, batched by a background thread and capped at 100 MB.
-/// Never throws: entries that cannot be written are dropped.
-/// </summary>
 internal static class Log
 {
     private enum Level : byte
@@ -25,13 +21,11 @@ internal static class Log
     private const int WriteIntervalMs = 500;
 
     private static readonly ConcurrentQueue<Entry> Queue = new();
-    // Set after every enqueue; an entry added during a drain leaves it set, so the next round writes it.
     private static readonly AutoResetEvent Pending = new(initialState: false);
     private static readonly Lock WriteLock = new();
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Brand.Name, "logs");
     private static readonly string FilePath = Path.Combine(Folder, "bikpods.log");
 
-    // Under WriteLock.
     private static StreamWriter? _writer;
 
     static Log()
@@ -50,7 +44,6 @@ internal static class Log
     public static void Packet(bool outbound, ReadOnlySpan<byte> packet) =>
         Add(outbound ? Level.Tx : Level.Rx, "aap", Convert.ToHexString(packet));
 
-    /// <summary>Writes all queued entries now; for exit and fatal exceptions.</summary>
     public static void Flush()
     {
         lock (WriteLock)
@@ -75,7 +68,6 @@ internal static class Log
         }
     }
 
-    // Under WriteLock.
     private static void Drain()
     {
         if (Queue.IsEmpty)
@@ -121,12 +113,10 @@ internal static class Log
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
-            // Disk full or file gone: drop this batch, reopen next time.
             Close();
         }
     }
 
-    // Under WriteLock. Null when the file cannot be opened now (retried on the next drain).
     private static StreamWriter? Open()
     {
         if (_writer is not null)
@@ -141,12 +131,10 @@ internal static class Log
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Locked or not writable: this batch is dropped.
         }
         return _writer;
     }
 
-    // Under WriteLock, file closed: keeps the newest half of MaxBytes, starting at a line, so the cut runs rarely.
     private static void CutOldest()
     {
         string temp = FilePath + ".tmp";
@@ -171,7 +159,6 @@ internal static class Log
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
         {
-            // Already broken; nothing to keep.
         }
         _writer = null;
     }

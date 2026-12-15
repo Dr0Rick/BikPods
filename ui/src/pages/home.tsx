@@ -1,4 +1,3 @@
-// Home page: update note, hero, noise control, microphone, features, More and the legal footer.
 import { createBatteries } from '../components/batteryRing';
 import { createBusy, NavRow, Note } from '../components/common';
 import { createDeviceMenu } from '../components/deviceMenu';
@@ -111,7 +110,6 @@ const FEATURES: FeatureDef[] = [
   },
 ];
 
-// Hearing Assistance row summary from the live or remembered AirPods state.
 const hearingSummary = (
   pods: Pick<
     State,
@@ -420,7 +418,6 @@ export const createHome = (ctx: Ctx): Page => {
               class="wp-link"
               l:text="update.hide"
               onclick={() => {
-                // The host saves the dismissal; a newer version shows the note again.
                 store.update.dismissed = store.update.available;
                 post({ type: 'dismissUpdate' });
                 ctx.update('update');
@@ -434,7 +431,6 @@ export const createHome = (ctx: Ctx): Page => {
           ref={updateNow}
           onclick={() => {
             post({ type: 'updateNow' });
-            // Shows busy right away, until the service reports its own status.
             store.update.status = 'checking';
             ctx.update('update');
           }}
@@ -725,7 +721,6 @@ export const createHome = (ctx: Ctx): Page => {
     }
     const named =
       store.attached === null ? d : (store.byId.get(store.attached) ?? d);
-    // Also while the pair is not attached: without HD voice its mic works only through Hands-Free.
     const caps = capsOf(named);
     const handsFreeOnly =
       caps.has('noStereoMic') && !(caps.has('hdVoice') && named.host.hdVoice);
@@ -741,7 +736,6 @@ export const createHome = (ctx: Ctx): Page => {
     );
     const st = live(d);
     const enabled = store.micEnabled;
-    // WPods processes only the mic it carries: no modes or enhancement for a Hands-Free-only mic.
     const processed = mic !== 'unsupported';
     setHidden(micModeRow, !processed || enabled.size < 2);
     setHidden(toEnhancement.el, !processed);
@@ -835,7 +829,6 @@ export const createHome = (ctx: Ctx): Page => {
         setHidden(updateNote, !show);
         if (show) {
           setText(updateNoteText, updateText());
-          // Blocks repeat presses while the updater is working.
           const busy = u.status !== 'idle' && u.status !== 'ready';
           setClass(updateNow, 'is-loading', busy);
           setDisabled(updateNow, busy);

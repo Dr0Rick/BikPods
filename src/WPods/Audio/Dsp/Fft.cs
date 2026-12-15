@@ -1,13 +1,5 @@
 namespace WPods.Audio.Dsp;
 
-/// <summary>
-/// Real FFT of an even size whose half factors into 2, 3 and 5 (e.g. 960, 1024, 512, 480). Managed mixed-radix
-/// Stockham complex FFT of size/2 (radix 4, 2, 3, 5) plus the usual split step for real input.
-/// Spectrum layout: <see cref="Bins"/> = size/2 + 1 complex bins, interleaved (re, im), so size + 2 floats.
-/// <see cref="Forward"/> is unnormalized (X[k] = sum x[n] e^(-2 pi i k n / N)); <see cref="Inverse"/> scales by 1/N,
-/// so Inverse(Forward(x)) == x. The imaginary parts of bin 0 and bin N/2 are ignored by Inverse.
-/// No allocation per call; one caller at a time (holds scratch buffers).
-/// </summary>
 internal sealed unsafe class RealFft
 {
     private const float Sin60 = 0.866025403784438647f;
@@ -49,8 +41,6 @@ internal sealed unsafe class RealFft
         }
         _radix = [.. radix];
 
-        // Stage twiddles: for stage length len and radix p (m = len / p), w^(r * j) with w = e^(-2 pi i / len),
-        // stored per j as r = 1..p-1, interleaved (re, im).
         _twiddleOffset = new int[_radix.Length];
         int count = 0;
         int len = _half;
@@ -79,7 +69,6 @@ internal sealed unsafe class RealFft
             len = m;
         }
 
-        // Split step twiddles e^(-2 pi i k / N), k = 0..N/2-1.
         _split = new float[2 * _half];
         for (int k = 0; k < _half; k++)
         {
@@ -95,7 +84,6 @@ internal sealed unsafe class RealFft
 
     public int Bins => _half + 1;
 
-    /// <summary>Transforms <see cref="Size"/> samples into <see cref="Bins"/> interleaved complex bins.</summary>
     public void Forward(ReadOnlySpan<float> input, Span<float> spectrum)
     {
         if (input.Length != Size || spectrum.Length != Size + 2)
@@ -105,7 +93,6 @@ internal sealed unsafe class RealFft
         int h = _half;
         fixed (float* s = spectrum, a = _bufferA, b = _bufferB, w = _split)
         {
-            // z[k] = x[2k] + i x[2k+1] is exactly the interleaved input.
             input.CopyTo(_bufferA);
             float* z = Transform(a, b);
             s[0] = z[0] + z[1];
@@ -116,7 +103,6 @@ internal sealed unsafe class RealFft
             {
                 float zr = z[2 * k], zi = z[2 * k + 1];
                 float cr = z[2 * (h - k)], ci = -z[2 * (h - k) + 1];
-                // Fe = (Z[k] + conj Z[h-k]) / 2, Fo = (Z[k] - conj Z[h-k]) / 2i, X = Fe + w Fo.
                 float er = 0.5f * (zr + cr), ei = 0.5f * (zi + ci);
                 float or = 0.5f * (zi - ci), oi = -0.5f * (zr - cr);
                 float wr = w[2 * k], wi = w[2 * k + 1];
@@ -126,7 +112,6 @@ internal sealed unsafe class RealFft
         }
     }
 
-    /// <summary>Transforms <see cref="Bins"/> interleaved complex bins back into <see cref="Size"/> samples (1/N).</summary>
     public void Inverse(ReadOnlySpan<float> spectrum, Span<float> output)
     {
         if (output.Length != Size || spectrum.Length != Size + 2)
@@ -136,8 +121,6 @@ internal sealed unsafe class RealFft
         int h = _half;
         fixed (float* s = spectrum, y = output, a = _bufferA, b = _bufferB, w = _split)
         {
-            // Z[k] = Fe + i Fo with Fe = (X[k] + conj X[h-k]) / 2, Fo = conj(w) (X[k] - conj X[h-k]) / 2.
-            // The inverse complex FFT runs as conj(FFT(conj Z)), so conj Z is stored here. Bins 0 and N/2 are real.
             a[0] = 0.5f * (s[0] + s[2 * h]);
             a[1] = -0.5f * (s[0] - s[2 * h]);
             for (int k = 1; k < h; k++)
@@ -161,7 +144,6 @@ internal sealed unsafe class RealFft
         }
     }
 
-    /// <summary>Forward complex FFT of size N/2 on x (interleaved), using y as scratch; returns the result buffer.</summary>
     private float* Transform(float* x, float* y)
     {
         int len = _half;
@@ -197,8 +179,6 @@ internal sealed unsafe class RealFft
         }
         return x;
     }
-
-    // Stockham stage: inputs x[q + s (j + k m)], outputs y[q + s (p j + r)] = DFT_p(inputs)[r] * w^(r j).
 
     private static void Radix2(float* x, float* y, int s, int m, float* tw)
     {
@@ -276,7 +256,7 @@ internal sealed unsafe class RealFft
                 float t0r = a0r + a2r, t0i = a0i + a2i;
                 float t1r = a0r - a2r, t1i = a0i - a2i;
                 float t2r = a1r + a3r, t2i = a1i + a3i;
-                float t3r = a1i - a3i, t3i = a3r - a1r; // (a1 - a3) * -i
+                float t3r = a1i - a3i, t3i = a3r - a1r;
                 o[0] = t0r + t2r;
                 o[1] = t0i + t2i;
                 float y1r = t1r + t3r, y1i = t1i + t3i;
@@ -315,7 +295,6 @@ internal sealed unsafe class RealFft
                 float t4r = a2r - a3r, t4i = a2i - a3i;
                 float m1r = a0r + Cos72 * t1r + Cos144 * t2r, m1i = a0i + Cos72 * t1i + Cos144 * t2i;
                 float m2r = a0r + Cos144 * t1r + Cos72 * t2r, m2i = a0i + Cos144 * t1i + Cos72 * t2i;
-                // n = -i (u): (ur, ui) -> (ui, -ur)
                 float u1r = Sin72 * t3r + Sin144 * t4r, u1i = Sin72 * t3i + Sin144 * t4i;
                 float u2r = Sin144 * t3r - Sin72 * t4r, u2i = Sin144 * t3i - Sin72 * t4i;
                 float n1r = u1i, n1i = -u1r;

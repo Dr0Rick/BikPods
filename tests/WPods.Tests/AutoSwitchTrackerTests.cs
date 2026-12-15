@@ -2,7 +2,6 @@ using WPods.Core;
 
 namespace WPods.Tests;
 
-/// <summary>Replays messages recorded on 2026-12-15 (AirPods Pro 2, iPhone 02:BB:BB:00:00:02, this PC 02:AA:AA:00:00:01).</summary>
 public class AutoSwitchTrackerTests
 {
     private const ulong Pc = 0x02AAAA000001, Phone = 0x02BBBB000002;
@@ -37,16 +36,13 @@ public class AutoSwitchTrackerTests
     public void The_iphone_takes_over_and_this_pc_takes_back()
     {
         Assert.Equal([SwitchAction.Introduce], Feed(PcAlone, PcPlays, PhoneJoins, BothPcOwns));
-        // 15:39:53.948: ownership, then the source.
         Assert.Equal([SwitchAction.Pause, SwitchAction.LetGo], Feed(BothPhoneOwns, OwnerPhone, Nobody, PhonePlays));
         Assert.False(_tracker.Owns);
         Assert.Equal(Phone, _tracker.Other);
-        // 15:40:20.154: sound here; the iPhone's last messages must not pause it.
         _tracker.Claim(_now);
         Assert.Empty(Feed(PhonePlays, BothPcOwns, OwnerPc, Nobody, PcPlays));
         Assert.True(_tracker.Owns);
         Assert.Null(_tracker.AfterClaim(_now + 2600));
-        // And the iPhone can take over again.
         Assert.Equal([SwitchAction.LetGo], Feed(Nobody, PhonePlays));
     }
 
@@ -56,7 +52,6 @@ public class AutoSwitchTrackerTests
         Feed(PhoneJoins, BothPcOwns, BothPhoneOwns, OwnerPhone, PhonePlays, Nobody);
         Assert.False(_tracker.OtherPlays);
         Assert.False(_tracker.Owns);
-        // Its device stays the one to ask.
         Assert.Equal(Phone, _tracker.Other);
     }
 
@@ -66,7 +61,6 @@ public class AutoSwitchTrackerTests
         Feed(PhoneJoins, BothPcOwns, OwnerPhone, PhonePlays, Nobody, PhoneGone);
         Assert.True(_tracker.Owns);
         Assert.Equal(0ul, _tracker.Other);
-        // It is introduced again when it comes back.
         Assert.Equal([SwitchAction.Introduce], Feed(PhoneJoins, BothPcOwns));
     }
 
@@ -122,7 +116,6 @@ public class AutoSwitchTrackerTests
     [Fact]
     public void The_source_of_a_gone_iphone_is_forgotten()
     {
-        // It leaves without another audio source message: sound here must not be taken for a fight over the audio.
         Feed(PhoneJoins, BothPcOwns, PhonePlays, PhoneGone);
         Assert.False(_tracker.OtherPlays);
         _tracker.Claim(_now);
@@ -132,7 +125,6 @@ public class AutoSwitchTrackerTests
     [Fact]
     public void An_iphone_connected_all_along_did_not_just_join()
     {
-        // A short session that ends for another reason does not pause anything.
         Feed(BothPcOwns);
         Assert.False(_tracker.DroppedForOther(_now + 200));
     }
@@ -161,7 +153,6 @@ public class AutoSwitchTrackerTests
     [Fact]
     public void Dropped_for_a_joining_iphone_only_right_after_it_joined()
     {
-        // 15:19:38.907: the iPhone joins, 0.2 s later the AirPods drop this PC.
         Feed(PcAlone, PhoneJoins);
         Assert.True(_tracker.DroppedForOther(_now + 200));
         Assert.False(_tracker.DroppedForOther(_now + 10_000));

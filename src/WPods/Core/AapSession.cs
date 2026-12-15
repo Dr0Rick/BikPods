@@ -3,64 +3,43 @@ using System.IO.Pipes;
 
 namespace WPods.Core;
 
-/// <summary>Raw inbound AAP packet; the span is valid only during the call.</summary>
 public delegate void PacketHandler(ReadOnlySpan<byte> packet);
 
 internal enum SessionEnd
 {
-    /// <summary>Closed by WPods.</summary>
     Closed,
-    /// <summary>The service ended the channel with 1167: the ACL link is gone.</summary>
     LinkLost,
-    /// <summary>Any other channel end (closed by the AirPods, other error), read error or end of stream.</summary>
     Failed,
-    /// <summary>Closed by the session itself: no handshake reply, init writes failed, or the initial 0x09 report never came.</summary>
     NoInitialReport,
 }
 
-/// <summary>HD voice link state reported by the service (0x04).</summary>
 public enum VoiceLinkState : byte
 {
     Down = 0,
     Up = 1,
-    /// <summary>No codec worked.</summary>
     Failed = 2,
 }
 
-/// <summary>An HD voice link report: HFP codec ID, interval in 0.625 ms slots, over-the-air packet lengths.</summary>
 public readonly record struct VoiceLink(VoiceLinkState State, ushort Codec, byte Interval, ushort PacketIn, ushort PacketOut);
 
-/// <summary>
-/// One open AAP channel through WPods.Service. PacketReceived fires on the read loop, Changed on thread-pool threads
-/// serialized under the state lock. Handlers must not block.
-/// </summary>
 public sealed class AapSession : IAsyncDisposable
 {
-    // AAP packets are at most 1691 bytes; HD voice data messages may carry several voice packets.
     private const int ReadBufferSize = 65536;
-    // An L2CAP write normally completes in milliseconds; 5 s means the channel is stuck. The write is then
-    // cancelled (CancelIoEx through the token) and its completion awaited, so no buffer outlives it.
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan KeysTimeout = TimeSpan.FromSeconds(3);
-    // The 0x09 settings report has no end marker and may come right after the handshake or over 30 s later. It counts
-    // as done 1 s after the first 0x09; without one in time the session closes itself and is reopened.
     private static readonly TimeSpan InitialReportWindow = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan InitialReportTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan HeartRateFirstReadingTimeout = TimeSpan.FromSeconds(12);
     private const int HeartRateAttempts = 3;
     private const uint HeartRatePeriodUs = 1_000_000;
 
-    // The open AAP pipe (message mode): one packet per message out; in, a kind byte, then a packet or the channel end.
     private readonly NamedPipeClientStream _stream;
     private readonly SettingsStore _settings;
     private readonly byte[] _readBuffer = new byte[1 + ReadBufferSize];
     private readonly SemaphoreSlim _writeGate = new(1, 1);
-    // Serializes stem-cycle (0x1A) writes from attach, SetStemModesAsync and Allow Off.
     private readonly SemaphoreSlim _stemGate = new(1, 1);
-    // Serializes SetHeartRateAsync (user toggles and the restart after a re-attach).
     private readonly SemaphoreSlim _heartRateGate = new(1, 1);
-    // Serializes Hearing Aid and Media Assist changes: each computes the shared Hearing Assist (0x33) from the state.
     private readonly SemaphoreSlim _hearingGate = new(1, 1);
     private readonly CancellationTokenSource _life = new();
     private readonly Lock _stateLock = new();
@@ -72,44 +51,30 @@ public sealed class AapSession : IAsyncDisposable
     private Task _heartRateTask = Task.CompletedTask;
     private Task<SessionEnd> _readLoop = Task.FromResult(SessionEnd.Closed);
     private byte _streamSequence;
-    // Reported capability set last queued for settings (read loop and initialization).
     private DeviceCapabilities _savedReported;
-    // Pod-saved settings last queued for settings; guarded by _stateLock.
     private PodSettings _savedPodSettings;
-    // True while WatchListeningModesAsync runs; guarded by _stateLock.
     private bool _watchingModes;
     private bool _callAudio;
-    // Settings writes run on the save task, never on the read loop (which also carries mic audio) or under _stateLock.
-    // One pending save per kind, so a burst is one write and the last value wins. Guarded by _saveLock.
     private readonly Lock _saveLock = new();
     private Dictionary<string, Action> _pendingSaves = [];
     private bool _saveRunning;
     private Task _saves = Task.CompletedTask;
-    // Set before _life is cancelled so the read loop ends with NoInitialReport.
     private bool _noInitialReport;
-    // Heart rate ran in the session this one replaced (CarryOver): started again once Ready.
     private bool _resumeHeartRate;
-    // Read loop: 0x58 mic audio packets are logged as one count at the end of the session.
     private int _audioCount;
     private long _audioWindowStart;
-    // Read loop: the last inbound packet per opcode, so a repeat of the same content is not logged again.
     private readonly Dictionary<int, byte[]> _lastInbound = [];
 
-    /// <param name="productId">The pair's Bluetooth product ID (<see cref="LinkDevice.ProductId"/>), 0 when unknown.</param>
     internal AapSession(ulong address, NamedPipeClientStream stream, SettingsStore settings, ushort productId)
     {
         Address = address;
         _stream = stream;
         _settings = settings;
-        // The AirPods send 0x1D (model) only once this PC is their active device, which can take half a minute; until
-        // then the stored or product-ID model is used but not saved.
         string? modelNumber = settings.GetModel(address)?.Number ?? Models.ModelNumberOf(productId);
         DeviceCapabilities baseline = Models.FromModelNumber(modelNumber)?.Capabilities ?? DeviceCapabilities.None;
         _savedPodSettings = settings.GetPodSettings(address);
         State = new DeviceState(settings.GetCapabilities(address), baseline, _savedPodSettings) { ModelNumber = modelNumber };
         _savedReported = State.Reported;
-        // The AirPods never report 0x0A, 0x01 or 0x34, so the stored values are the starting state and are written on
-        // attach; a device report of 0x0A or 0x01 still replaces them.
         State.SetSetting(Aap.EarDetectionId, Aap.Bool(settings.GetEarDetection(address)));
         State.SetSetting(Aap.MicSideId, (byte)settings.GetMicSide(address));
         State.SetSetting(Aap.AllowOffId, Aap.Bool(settings.GetAllowOff(address)));
@@ -119,30 +84,20 @@ public sealed class AapSession : IAsyncDisposable
 
     public DeviceState State { get; }
 
-    /// <summary>Every inbound packet (including 0x58 mic audio), before it is parsed.</summary>
     public event PacketHandler? PacketReceived;
 
-    /// <summary>At most one per inbound packet or command; never raised when nothing changed.</summary>
     public event Action<DeviceChange>? Changed;
 
-    /// <summary>Call audio (Hands-Free) starts being set up on this link (true) or ends; raised on the read loop.</summary>
     public event Action<bool>? CallAudioChanged;
 
-    /// <summary>Call audio is being set up or is up on this link.</summary>
     public bool CallAudio => Volatile.Read(ref _callAudio);
 
-    /// <summary>The service's HD voice link changed state or codec; raised on the read loop.</summary>
     public event Action<VoiceLink>? VoiceLinkChanged;
 
-    /// <summary>HD voice uplink data as it came over the air (whole packets, in order); raised on the read loop.</summary>
     public event PacketHandler? VoiceDataReceived;
 
     internal Task<SessionEnd> Completion => _readLoop;
 
-    /// <summary>
-    /// Automatic re-attach, before <see cref="Start"/>: shows the previous session's battery and ear state until this
-    /// one reports its own, and restarts heart rate once Ready if it was on.
-    /// </summary>
     internal void CarryOver(AapSession previous)
     {
         State.CarryOver(previous.State);
@@ -155,10 +110,8 @@ public sealed class AapSession : IAsyncDisposable
         _ = InitializeAsync();
     }
 
-    /// <summary>False when the session is closed or the write failed or timed out; throws only when <paramref name="ct"/> is cancelled.</summary>
     public ValueTask<bool> WriteAsync(ReadOnlyMemory<byte> packet, CancellationToken ct = default) => WriteMessageAsync(packet, logPacket: true, ct);
 
-    /// <summary>Writes an HD voice message (0xF1 start/stop, 0xF2 downlink data, 0xF3 silence); false like <see cref="WriteAsync"/>.</summary>
     public ValueTask<bool> WriteVoiceAsync(byte kind, ReadOnlySpan<byte> payload)
     {
         byte[] message = new byte[1 + payload.Length];
@@ -202,7 +155,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    /// <summary>The newest request stays shown until reported back, so echoes of earlier requests cause no flicker.</summary>
     public async ValueTask<bool> SetListeningModeAsync(ListeningMode mode, CancellationToken ct = default)
     {
         if (!Enum.IsDefined(mode))
@@ -238,7 +190,6 @@ public sealed class AapSession : IAsyncDisposable
         }
         lock (_stateLock)
         {
-            // Optimistic update, unless a newer request was made meanwhile.
             if (State.IsNewestListeningMode(id) && Aap.ApplySetting(packet, State) is var change && change != DeviceChange.None)
             {
                 Changed?.Invoke(change);
@@ -248,7 +199,6 @@ public sealed class AapSession : IAsyncDisposable
         return true;
     }
 
-    /// <summary>Writes 0x0A; once written it is stored and written again on every attach.</summary>
     public async ValueTask<bool> SetEarDetectionAsync(bool on, CancellationToken ct = default)
     {
         if (!await SendSettingAsync(Aap.Setting(Aap.EarDetectionId, Aap.Bool(on)), ct).ConfigureAwait(false))
@@ -268,10 +218,6 @@ public sealed class AapSession : IAsyncDisposable
     public ValueTask<bool> SetOneBudAncAsync(bool on, CancellationToken ct = default) =>
         SendSettingAsync(Aap.Setting(Aap.OneBudAncId, Aap.Bool(on)), ct);
 
-    /// <summary>
-    /// Writes 0x34; once written it is stored and written again on every attach. Off also drops Off from the stem cycle
-    /// and moves an Off listening mode to Transparency.
-    /// </summary>
     public async ValueTask<bool> SetAllowOffAsync(bool on, CancellationToken ct = default)
     {
         if ((State.Capabilities & DeviceCapabilities.AllowOff) == 0)
@@ -290,7 +236,6 @@ public sealed class AapSession : IAsyncDisposable
         return true;
     }
 
-    /// <summary>Writes 0x01; once written it is stored and written again on every attach.</summary>
     public async ValueTask<bool> SetMicSideAsync(MicSide side, CancellationToken ct = default)
     {
         if (!Enum.IsDefined(side))
@@ -323,7 +268,6 @@ public sealed class AapSession : IAsyncDisposable
         return SendSettingAsync(Aap.Setting(Aap.HoldDurationId, (byte)duration), ct);
     }
 
-    /// <summary>Writes the stem press-and-hold cycle (0x1A); once written it is stored and written again on every attach.</summary>
     public async ValueTask<bool> SetStemModesAsync(StemModes modes, CancellationToken ct = default)
     {
         if (!Aap.IsValidStemModes(modes))
@@ -353,7 +297,6 @@ public sealed class AapSession : IAsyncDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                // The device has it; the next attach writes the previously stored mask again.
                 Log.Warn("aap", $"stem modes not saved: {e.Message}");
             }
             return true;
@@ -364,7 +307,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    /// <summary>0..100 (1-byte form).</summary>
     public ValueTask<bool> SetToneVolumeAsync(byte volume, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(volume, (byte)100);
@@ -377,10 +319,6 @@ public sealed class AapSession : IAsyncDisposable
 
     public Task<bool> SetMediaAssistMediaAsync(bool on, CancellationToken ct = default) => SetHearingModesAsync(null, null, on, ct);
 
-    /// <summary>
-    /// Hearing Aid (0x2C) and Media Assist (0x53) share Hearing Assist (0x33), on while any is on; null keeps the shown
-    /// value. Turning 0x33 on writes the others first, turning it off writes 0x33 first, 300 ms apart.
-    /// </summary>
     private async Task<bool> SetHearingModesAsync(bool? hearingAid, bool? calls, bool? media, CancellationToken ct)
     {
         if (State.HearingAidEnrolled != true)
@@ -444,7 +382,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // 0x2C settings and 0x53 records in order; false at the first one not written.
     private async ValueTask<bool> SendHearingModesAsync(List<byte[]> packets, CancellationToken ct)
     {
         foreach (byte[] packet in packets)
@@ -460,10 +397,6 @@ public sealed class AapSession : IAsyncDisposable
         return true;
     }
 
-    /// <summary>
-    /// Starts (3 attempts of 12 s each for a first reading) or stops the heart-rate stream. Calls are serialized and a
-    /// stop awaits any running start, so the last call wins.
-    /// </summary>
     public async Task<bool> SetHeartRateAsync(bool on)
     {
         if (on && !State.HeartRateSupported)
@@ -525,7 +458,6 @@ public sealed class AapSession : IAsyncDisposable
             {
                 Log.Error("aap", "heart rate task failed", e);
             }
-            // Queued settings writes finish before the session is gone (RunSaves logs its own errors).
             Task saves;
             lock (_saveLock)
             {
@@ -535,7 +467,6 @@ public sealed class AapSession : IAsyncDisposable
         }
         finally
         {
-            // Always: the service allows one client per channel (170), a leaked pipe fails every re-attach.
             _heartRateCts?.Dispose();
             await _stream.DisposeAsync().ConfigureAwait(false);
         }
@@ -556,7 +487,6 @@ public sealed class AapSession : IAsyncDisposable
                 }
                 if (_readBuffer[0] == ServicePipes.AapEnded)
                 {
-                    // The service closes the pipe after this message.
                     if (count < 5)
                     {
                         Log.Warn("aap", "read: channel ended, no error code");
@@ -625,7 +555,6 @@ public sealed class AapSession : IAsyncDisposable
                 }
                 catch (Exception e)
                 {
-                    // A throwing handler must not end the session with its stream still open.
                     Log.Error("aap", "packet handler failed", e);
                 }
             }
@@ -678,7 +607,6 @@ public sealed class AapSession : IAsyncDisposable
             Log.Info("aap", $"device reports ear detection {(packet[7] == 0x01 ? "on" : "off")}; stored");
             SaveEarDetection(packet[7] == 0x01);
         }
-        // Mic side (0x01): 00 Automatic, 01 Right, 02 Left.
         if (isSetting && packet[6] == Aap.MicSideId && packet[7] <= 0x02)
         {
             Log.Info("aap", $"device reports mic side {(MicSide)packet[7]}; stored");
@@ -686,7 +614,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // DeviceChange.Keys is raised by the save, once the store has the keys.
     private void OnKeys(ProximityKeys? keys)
     {
         _keysReply?.TrySetResult();
@@ -709,8 +636,6 @@ public sealed class AapSession : IAsyncDisposable
         });
     }
 
-    // Inbound packets as hex when they differ from the last one with the same opcode, except 0x58 mic audio (counted)
-    // and the 0x31 keys reply (length only).
     private void LogInbound(ReadOnlySpan<byte> packet)
     {
         int opcode = packet.Length >= 6 && packet[0] == 0x04 && packet[1] == 0x00 && packet[2] == 0x04 && packet[3] == 0x00
@@ -734,8 +659,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // Handshake -> any reply -> 100 ms -> feature flags -> notifications (filter carries the stored ear detection)
-    // -> 1 s -> allow off -> stem modes -> ear detection -> mic side -> proximity keys (one retry).
     private async Task InitializeAsync()
     {
         CancellationToken ct = _life.Token;
@@ -813,13 +736,10 @@ public sealed class AapSession : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            // Session closed.
             Log.Info("aap", "init: stopped, session closed");
         }
     }
 
-    // Ends the initial report ("checking" off) InitialReportWindow after the first 0x09 setting, at the earliest that
-    // long after Ready. Without one within InitialReportTimeout the session closes itself.
     private async Task FinishInitialReportAsync(Task firstSetting, CancellationToken ct)
     {
         try
@@ -843,11 +763,9 @@ public sealed class AapSession : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            // Session closed.
         }
     }
 
-    // The read loop then ends with NoInitialReport and the session is reopened; a session already closing stays Closed.
     private async Task CloseWithoutInitialReportAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -877,12 +795,10 @@ public sealed class AapSession : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            // Stopped or session closed.
             Log.Info("aap", "heart rate start sequence stopped");
         }
     }
 
-    // Timing: init packets with 180/220 ms gaps, power-on, 120 ms, stream 0x54, 120 ms, stream 0x13.
     private async Task<bool> SendHeartRateStartAsync(CancellationToken ct) =>
         await WriteAsync(Aap.HeartRateConnectService0, ct).ConfigureAwait(false)
         && await DelayTrue(180, ct).ConfigureAwait(false)
@@ -904,7 +820,6 @@ public sealed class AapSession : IAsyncDisposable
         return true;
     }
 
-    // Drops sent listening modes after DeviceState.ListeningModeQuietMs without a request or report.
     private async Task WatchListeningModesAsync()
     {
         while (true)
@@ -930,7 +845,6 @@ public sealed class AapSession : IAsyncDisposable
             }
             catch (OperationCanceledException)
             {
-                // Session closed.
                 return;
             }
         }
@@ -948,7 +862,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // iOS writes 0x1A on every reconnect and the AirPods never report it on attach, so the stored mask is written.
     private async Task WriteStemModesOnAttachAsync(CancellationToken ct)
     {
         DeviceCapabilities capabilities = State.Capabilities;
@@ -971,7 +884,6 @@ public sealed class AapSession : IAsyncDisposable
                 }
                 Log.Warn("aap", $"init: stored stem modes {stored} include Adaptive, which this pair lacks; writing {modes}");
             }
-            // Allow Off already reported off: Off leaves the cycle. Not reported yet: the report fixes it later.
             bool dropOff = (modes & StemModes.Off) != 0 && (capabilities & DeviceCapabilities.AllowOff) != 0 && State.AllowOff == false;
             if (dropOff)
             {
@@ -994,11 +906,9 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // Writes 0x1A only; 0x34 (allow Off) is its own setting (SetAllowOffAsync), never written with the cycle.
     private ValueTask<bool> WriteStemModesAsync(StemModes modes, CancellationToken ct) =>
         SendSettingAsync(Aap.Setting(Aap.StemModesId, (byte)modes), ct);
 
-    // Allow Off is off: Off leaves the cycle; one mode left gets Transparency, else Noise Cancellation.
     private static StemModes WithoutOff(StemModes modes)
     {
         modes &= ~StemModes.Off;
@@ -1039,7 +949,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // Writes a 0x09 setting, then applies the same bytes as the device echo would (optimistic update).
     private async ValueTask<bool> SendSettingAsync(byte[] packet, CancellationToken ct)
     {
         if (!await WriteAsync(packet, ct).ConfigureAwait(false))
@@ -1058,7 +967,6 @@ public sealed class AapSession : IAsyncDisposable
         return true;
     }
 
-    // Writes a 0x53 record, then applies it as the device report would (optimistic update; the AirPods do not echo it).
     private async ValueTask<bool> SendMediaAssistAsync(byte[] packet, CancellationToken ct)
     {
         if (!await WriteAsync(packet, ct).ConfigureAwait(false))
@@ -1083,7 +991,6 @@ public sealed class AapSession : IAsyncDisposable
 
     private void SaveMicSide(MicSide side) => QueueSave("mic side", () => _settings.SetMicSide(Address, side));
 
-    // Stores a cycle the session changed on its own and raises DeviceChange.StemModes.
     private void SaveStemModes(StemModes modes)
     {
         try
@@ -1092,7 +999,6 @@ public sealed class AapSession : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // The device has it; the next attach writes the previously stored mask again.
             Log.Warn("aap", $"stem modes not saved: {e.Message}");
             return;
         }
@@ -1102,8 +1008,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // Under _stateLock. Remembers pod settings for display on the next attach, only once the initial report ended
-    // (earlier values may be partial).
     private void SavePodSettings(DeviceChange change)
     {
         if (!State.InitialReportDone || (change & (DeviceChange.ListeningMode | DeviceChange.Settings | DeviceChange.InitialReport)) == 0)
@@ -1119,7 +1023,6 @@ public sealed class AapSession : IAsyncDisposable
         QueueSave("pod settings", () => _settings.SetPodSettings(Address, settings));
     }
 
-    // Refreshes the pair's remembered (reported) capabilities; SettingsStore skips the write when unchanged.
     private void SaveCapabilities()
     {
         DeviceCapabilities reported = State.Reported;
@@ -1140,8 +1043,6 @@ public sealed class AapSession : IAsyncDisposable
         }
     }
 
-    // One run at a time, so saves of one kind stay in order; never throws (DisposeAsync awaits it). A failed value
-    // stays in SettingsStore memory and goes out with its next file write.
     private void RunSaves()
     {
         while (true)

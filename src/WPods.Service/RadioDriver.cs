@@ -6,10 +6,6 @@ using Microsoft.Win32.SafeHandles;
 
 namespace WPods.Service;
 
-/// <summary>
-/// Finds the Bluetooth adapter and switches it between the in-box WinUSB driver and its native driver. The adapter
-/// taken over is stored in the registry, as Windows no longer lists it as a radio once it runs on WinUSB.
-/// </summary>
 internal static unsafe partial class RadioDriver
 {
     public const string StateKey = Brand.StateKey;
@@ -37,7 +33,6 @@ internal static unsafe partial class RadioDriver
         }
     }
 
-    /// <summary>Every adapter instance WPods bound to WinUSB, so each one gets its native driver back.</summary>
     public static string[] BoundInstances
     {
         get
@@ -58,23 +53,19 @@ internal static unsafe partial class RadioDriver
         key.SetValue("BoundInstances", (string[])[.. bound, instanceId], RegistryValueKind.MultiString);
     }
 
-    /// <summary>The instance has WinUSB as its driver, also while it is unplugged (read from its registry entry).</summary>
     public static bool BoundToWinUsb(string instanceId)
     {
         using RegistryKey? key = Registry.LocalMachine.OpenSubKey($@"{EnumKey}\{instanceId}");
         return string.Equals(key?.GetValue("Service") as string, "WinUSB", StringComparison.OrdinalIgnoreCase);
     }
 
-    // WinUSB interface for a combined device's function, as the hub publishes UsbDeviceInterface only for whole devices.
     private const string FunctionInterface = "{7b3c9a52-6e1d-4f0b-9c2a-5d8e1f4a6b37}";
 
-    /// <summary>WinUSB device path of a USB device instance (or of a combined device's function).</summary>
     public static string DevicePath(string instanceId) =>
         @"\\?\" + instanceId.Replace('\\', '#') + "#" + (IsFunction(instanceId) ? FunctionInterface : UsbDeviceInterface);
 
     public static bool IsPresent(string instanceId) => CM_Locate_DevNode(out _, instanceId, 0) == 0;
 
-    /// <summary>Turned off in Device Manager (CM_PROB_DISABLED).</summary>
     public static bool IsDisabled(string instanceId) =>
         CM_Locate_DevNode(out uint dev, instanceId, 0) == 0
         && CM_Get_DevNode_Status(out _, out uint problem, dev, 0) == 0
@@ -83,28 +74,20 @@ internal static unsafe partial class RadioDriver
     public static bool IsOnWinUsb(string instanceId) =>
         string.Equals(GetService(instanceId), "WinUSB", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>New driver installed but not running (DN_NEED_RESTART), as something still has the adapter open.</summary>
     public static bool NeedsRestart(string instanceId) =>
         CM_Locate_DevNode(out uint dev, instanceId, 0) == 0
         && CM_Get_DevNode_Status(out uint status, out _, dev, 0) == 0
         && (status & 0x00000100 /* DN_NEED_RESTART */) != 0;
 
-    /// <summary>The instance's devnode status flags and problem code, for logs.</summary>
     public static string DescribeState(string instanceId) =>
         CM_Locate_DevNode(out uint dev, instanceId, 0) != 0 ? "not present"
         : CM_Get_DevNode_Status(out uint status, out uint problem, dev, 0) != 0 ? "status unreadable"
         : $"devnode status 0x{status:X8}, problem {problem}, service {GetService(dev) ?? "none"}";
 
-    /// <summary>Find's reason when no adapter can be taken over: only adapters not connected over USB (UART, SDIO).</summary>
     public const string NotUsb = "not-usb";
 
-    /// <summary>Find's reason when there is no Bluetooth adapter at all.</summary>
     public const string NoAdapter = "none";
 
-    /// <summary>
-    /// The stored adapter if present, else a USB Bluetooth radio that is not a usbip-win2 device, preferring the one the
-    /// AirPods are paired on. Null when there is none, with <see cref="NotUsb"/> or <see cref="NoAdapter"/> as the reason.
-    /// </summary>
     public static string? Find(out string reason)
     {
         reason = "";
@@ -112,7 +95,6 @@ internal static unsafe partial class RadioDriver
         {
             return stored;
         }
-        // A previously bound adapter that is back runs on WinUSB, so Windows does not list it as a radio.
         foreach (string bound in BoundInstances)
         {
             if (IsPresent(bound) && IsOnWinUsb(bound))
@@ -144,7 +126,6 @@ internal static unsafe partial class RadioDriver
         {
             return null;
         }
-        // Whole USB devices first; a combined device's Bluetooth function only when there is no other.
         candidates.Sort((a, b) => IsFunction(a).CompareTo(IsFunction(b)));
         foreach (string id in candidates)
         {
@@ -156,13 +137,8 @@ internal static unsafe partial class RadioDriver
         return candidates[0];
     }
 
-    /// <summary>The adapter is one function of a combined (composite) USB device: USB\VID_x&amp;PID_y&amp;MI_nn\...</summary>
     public static bool IsFunction(string instanceId) => instanceId.Contains("&MI_", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Re-plugs the adapter by cycling its hub port, so it starts on its installed driver even while something has it
-    /// open. False when the hub refused.
-    /// </summary>
     public static bool CyclePort(string instanceId)
     {
         const uint IoctlUsbHubCyclePort = 0x00220444;
@@ -170,7 +146,6 @@ internal static unsafe partial class RadioDriver
         {
             return false;
         }
-        // A function sits below its combined device (usbccgp), which owns the hub port: the whole device is re-plugged.
         if (IsFunction(instanceId) && CM_Get_Parent(out uint composite, dev, 0) == 0)
         {
             dev = composite;
@@ -192,7 +167,6 @@ internal static unsafe partial class RadioDriver
             {
                 continue;
             }
-            // USB_CYCLE_PORT_PARAMS: ConnectionIndex, StatusReturned.
             uint* p = stackalloc uint[2];
             p[0] = port;
             p[1] = 0;
@@ -203,11 +177,6 @@ internal static unsafe partial class RadioDriver
         return false;
     }
 
-    /// <summary>
-    /// Forgets non-present nodes below <paramref name="instanceId"/>, as Windows numbers a new device ("2- AirPods Pro")
-    /// while a node of the same name exists. <paramref name="audioOnly"/> keeps device, HID and LE nodes, whose removal
-    /// can unpair them. Present nodes are never touched; returns how many were removed.
-    /// </summary>
     public static int ForgetHiddenSubtree(string instanceId, bool includeRoot, bool audioOnly)
     {
         using RegistryKey? root = Registry.LocalMachine.OpenSubKey(EnumKey);
@@ -215,7 +184,6 @@ internal static unsafe partial class RadioDriver
         {
             return 0;
         }
-        // Every device instance id, once: children are found through their parent's ParentIdPrefix.
         var all = new List<string>();
         foreach (string enumerator in root.GetSubKeyNames())
         {
@@ -238,7 +206,6 @@ internal static unsafe partial class RadioDriver
         int removed = 0;
         foreach (string id in found)
         {
-            // Hidden only: a normal locate fails, a phantom locate succeeds.
             if (CM_Locate_DevNode(out _, id, 0) != 0 && CM_Locate_DevNode(out uint dev, id, 1 /* CM_LOCATE_DEVNODE_PHANTOM */) == 0
                 && CM_Uninstall_DevNode(dev, 0) == 0)
             {
@@ -247,7 +214,6 @@ internal static unsafe partial class RadioDriver
         }
         return removed;
 
-        // Children first, so a parent is removed after its subtree; `take` marks a subtree to forget.
         void Collect(string id, bool take)
         {
             using RegistryKey? key = root.OpenSubKey(id);
@@ -272,10 +238,6 @@ internal static unsafe partial class RadioDriver
 
     private const string PairedDevicesKey = @"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices";
 
-    /// <summary>
-    /// Copies the Device ID of LE devices paired on the virtual adapter from their node names into the pairing, where
-    /// Windows stores it only for the native adapter; without it their HID part fails to start. Returns how many.
-    /// </summary>
     public static int CarryLeDeviceIds()
     {
         using RegistryKey? services = Registry.LocalMachine.OpenSubKey($@"{EnumKey}\BTHLEDevice");
@@ -311,10 +273,6 @@ internal static unsafe partial class RadioDriver
     [GeneratedRegex(@"_Dev_VID&(?<source>[0-9a-f]{2})(?<vid>[0-9a-f]{4})_PID&(?<pid>[0-9a-f]{4})_REV&(?<rev>[0-9a-f]{4})_(?<address>[0-9a-f]{12})$", RegexOptions.IgnoreCase)]
     private static partial Regex LeDeviceId();
 
-    /// <summary>
-    /// Forgets the hidden twins on the other adapter of a device removed in Settings, which would keep its pairing alive.
-    /// Ignores devices that are only not present; returns how many nodes were forgotten.
-    /// </summary>
     public static int ForgetTwinsOfRemoved(string removedId)
     {
         int slash = removedId.LastIndexOf('\\');
@@ -348,14 +306,10 @@ internal static unsafe partial class RadioDriver
         return forgotten;
     }
 
-    /// <summary>
-    /// Calls <paramref name="onRemoved"/> on a thread-pool thread for every Bluetooth device node Windows removes.
-    /// </summary>
     public static IDisposable WatchRemovedBluetoothDevices(Action<string> onRemoved)
     {
         var watch = new InstanceWatch(onRemoved);
         watch.Self = GCHandle.Alloc(watch);
-        // CM_NOTIFY_FILTER: cbSize, Flags (CM_NOTIFY_FILTER_FLAG_ALL_DEVICE_INSTANCES), FilterType (2 = DEVICEINSTANCE).
         const int size = 416;
         byte* filter = stackalloc byte[size];
         new Span<byte>(filter, size).Clear();
@@ -374,7 +328,6 @@ internal static unsafe partial class RadioDriver
     [UnmanagedCallersOnly]
     private static uint OnInstanceNotify(nint notify, nint context, int action, nint data, uint size)
     {
-        // CM_NOTIFY_ACTION_DEVICEINSTANCEREMOVED; CM_NOTIFY_EVENT_DATA has the instance id at offset 8.
         if (action == 9)
         {
             string id = new((char*)(data + 8));
@@ -418,14 +371,12 @@ internal static unsafe partial class RadioDriver
         }
     }
 
-    // Classic Bluetooth audio profiles: Windows creates one node per profile of a paired device,
-    // BTHENUM\{<16-bit UUID>-0000-1000-8000-00805f9b34fb}_..., and the audio endpoints below them.
     private static readonly string[] AudioProfiles =
     [
-        "0000110a", "0000110b", // A2DP source, sink
-        "0000110c", "0000110e", "0000110f", // AVRCP target, remote control, controller
-        "0000111e", "0000111f", // Hands-Free, Hands-Free gateway
-        "00001108", "00001112", "00001131", // Headset, headset gateway, headset HS
+        "0000110a", "0000110b",
+        "0000110c", "0000110e", "0000110f",
+        "0000111e", "0000111f",
+        "00001108", "00001112", "00001131",
     ];
 
     private static bool IsAudioProfile(string instanceId)
@@ -445,7 +396,6 @@ internal static unsafe partial class RadioDriver
         return false;
     }
 
-    /// <summary>Other nodes of the adapter's USB model (for a function, the whole device's), e.g. the virtual adapter's.</summary>
     public static List<string> OtherInstances(string instanceId)
     {
         var ids = new List<string>();
@@ -462,7 +412,6 @@ internal static unsafe partial class RadioDriver
         return ids;
     }
 
-    // USB\VID_xxxx&PID_yyyy of an instance, also of a combined device's function.
     private static string DeviceId(string instanceId)
     {
         string device = instanceId[..instanceId.LastIndexOf('\\')];
@@ -470,10 +419,6 @@ internal static unsafe partial class RadioDriver
         return function >= 0 ? device[..function] : device;
     }
 
-    /// <summary>
-    /// The problem code of the virtual adapter with <paramref name="serial"/> (or of one of its functions, when combined)
-    /// that Windows could not start; 0 when it runs or is not there yet.
-    /// </summary>
     public static uint VirtualAdapterProblem(string instanceId, string serial)
     {
         if (CM_Locate_DevNode(out uint dev, $@"{DeviceId(instanceId)}\{serial}", 0) != 0)
@@ -492,13 +437,11 @@ internal static unsafe partial class RadioDriver
             }
             while (problem == 0 && CM_Get_Sibling(out child, child, 0) == 0);
         }
-        // 14: waits for a restart of Windows (a new driver), 22: turned off in Device Manager.
         return problem is 14 or 22 ? 0 : problem;
 
         static uint Problem(uint node) => CM_Get_DevNode_Status(out _, out uint p, node, 0) == 0 ? p : 0;
     }
 
-    /// <summary>Binds the in-box WinUSB driver. Returns whether Windows asked for a restart.</summary>
     public static bool BindWinUsb(string instanceId)
     {
         Log.Info("radio", $"binding WinUSB to {instanceId}");
@@ -510,14 +453,12 @@ internal static unsafe partial class RadioDriver
         return Install(instanceId, winUsb: true);
     }
 
-    /// <summary>Installs the best-ranked compatible (native) driver again. Returns whether Windows asked for a restart.</summary>
     public static bool RestoreNative(string instanceId)
     {
         Log.Info("radio", $"restoring the native driver on {instanceId}");
         return Install(instanceId, winUsb: false);
     }
 
-    /// <summary>Sets CONFIGFLAG_REINSTALL on an unplugged instance, so Windows installs its native driver on re-plug.</summary>
     public static bool MarkForReinstall(string instanceId)
     {
         const uint CmLocateDevNodePhantom = 1, CmDrpConfigFlags = 0x0B, ConfigFlagReinstall = 0x20;
@@ -527,7 +468,6 @@ internal static unsafe partial class RadioDriver
         }
         uint flags = 0;
         uint size = sizeof(uint);
-        // No ConfigFlags value yet reads as 0.
         CM_Get_DevNode_Registry_Property(dev, CmDrpConfigFlags, out _, &flags, ref size, 0);
         flags |= ConfigFlagReinstall;
         return CM_Set_DevNode_Registry_Property(dev, CmDrpConfigFlags, &flags, sizeof(uint), 0) == 0;
@@ -561,8 +501,6 @@ internal static unsafe partial class RadioDriver
                 p.FlagsEx |= DiFlagsExAllowExcludedDrvs;
                 p.SetDriverPath(Environment.ExpandEnvironmentVariables(@"%SystemRoot%\INF\winusb.inf"));
                 type = SpditClassDriver;
-                // WinUSB is a class driver of setup class USBDevice; the adapter is class Bluetooth. Switch the class
-                // first, as Device Manager's "pick from a list" does. The native driver brings its own class back.
                 byte[] guid = System.Text.Encoding.Unicode.GetBytes(UsbDeviceClass.ToString("B") + "\0");
                 fixed (byte* g = guid)
                 {
@@ -620,7 +558,6 @@ internal static unsafe partial class RadioDriver
         }
     }
 
-    // usbip-win2's virtual devices hang under its UDE host controller (service usbip2_ude).
     private static bool IsVirtual(string instanceId)
     {
         if (CM_Locate_DevNode(out uint dev, instanceId, 0) != 0)
@@ -833,15 +770,10 @@ internal static unsafe partial class RadioDriver
     [LibraryImport("cfgmgr32.dll")]
     private static partial uint CM_Unregister_Notification(nint notify);
 
-    /// <summary>
-    /// Runs <paramref name="onRemove"/> once when Windows wants to remove the device behind <paramref name="handle"/>. It
-    /// must close the handle before returning, or Windows refuses the removal; dispose the watch only after that.
-    /// </summary>
     public static IDisposable WatchRemoval(SafeFileHandle handle, Action onRemove)
     {
         var watch = new RemovalWatch(onRemove);
         watch.Self = GCHandle.Alloc(watch);
-        // CM_NOTIFY_FILTER: cbSize, Flags, FilterType (1 = DEVICEHANDLE), Reserved, then the handle in the union.
         const int size = 416;
         byte* filter = stackalloc byte[size];
         new Span<byte>(filter, size).Clear();
@@ -860,7 +792,6 @@ internal static unsafe partial class RadioDriver
     [UnmanagedCallersOnly]
     private static uint OnNotify(nint notify, nint context, int action, nint data, uint size)
     {
-        // CM_NOTIFY_ACTION_DEVICEQUERYREMOVE (2) or DEVICEREMOVEPENDING (4, already unplugged).
         if (action is 2 or 4)
         {
             try

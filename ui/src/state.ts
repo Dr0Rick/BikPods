@@ -76,9 +76,7 @@ export const store = {
   startup: false,
   autoSwitch: false,
   firstRun: false,
-  // The PC's only Bluetooth adapters aren't connected over USB (error B3).
   adapterUnsupported: false,
-  // usbip-win2 was installed and works only after a Windows restart.
   restartPending: false,
   update: {
     version: '',
@@ -133,7 +131,6 @@ const UPDATE_LABEL = {
   ready: 'update.ready',
   installing: 'update.installing',
 } as const;
-// Updater activity for a newer version if there is one, else "up to date" once a check has finished.
 export const updateText = (): string => {
   const u = store.update;
 
@@ -188,7 +185,6 @@ export const live = (d: Entry): State | null =>
   d.conn === 'connected' && d.id === store.attached ? store.state : null;
 export const capsOf = (d: Entry): Set<Capability> =>
   live(d) ? store.stateCaps : d.capSet;
-// The WPods mic's name in Windows is "Headset (<label>, <AirPods name>)": "HD" for models without the stereo mic.
 export const micLabel = (d: Entry | null): string =>
   d !== null && capsOf(d).has('noStereoMic') ? 'HD' : 'A2DP';
 

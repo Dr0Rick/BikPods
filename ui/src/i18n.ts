@@ -23,8 +23,6 @@ export const t = (key: LabelKey, vars?: Vars): string => {
   );
 };
 
-/* WebView2 has no hyphenation dictionaries, so CSS `hyphens: auto` does nothing; shown text gets soft hyphens from
-   the "hyphen" library instead. Languages without patterns here are shown unhyphenated. */
 type HyphenModule = { default: { hyphenateSync: (text: string) => string } };
 const PATTERNS: Record<string, () => Promise<HyphenModule>> = {
   bg: () => import('hyphen/bg'),
@@ -63,7 +61,6 @@ const plain = (s: string): string => s;
 const hyphenators = new Map<string, (s: string) => string>();
 let hyphenate = plain;
 
-/** Adds soft hyphens for the current language once its patterns are loaded. */
 export const shown = (s: string): string => hyphenate(s);
 
 export const bindText = (key: LabelKey): Text => {
@@ -78,7 +75,6 @@ export const bindAttr = (el: Element, name: string, key: LabelKey): void => {
   attrs.push({ el, name, key });
 };
 
-/** Applies a language; `onHyphenation` fires once its patterns have loaded, if the language is still current. */
 export const setLabels = (
   next: Record<string, string>,
   lang: string,

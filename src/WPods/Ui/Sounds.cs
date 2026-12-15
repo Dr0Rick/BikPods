@@ -3,10 +3,6 @@ using WPods.Core;
 
 namespace WPods.Ui;
 
-/// <summary>
-/// Short confirmation sounds for hotkeys, synthesized on first use and played on Windows' default output (the
-/// AirPods while WPods follows them) through WASAPI. A new sound cuts the one still playing.
-/// </summary>
 internal static class Sounds
 {
     public enum Cue
@@ -20,7 +16,6 @@ internal static class Sounds
     }
 
     private const float Peak = 0.25f;
-    // An idle Bluetooth output needs a moment to wake, which would swallow the start of the sound.
     private const int WakeLeadMs = 300;
     private const int ERender = 0;
     private const int EMultimedia = 1;
@@ -31,20 +26,16 @@ internal static class Sounds
 
     private static readonly Guid FloatSubFormat = new("00000003-0000-0010-8000-00aa00389b71");
 
-    // (frequency ratio, level) per partial.
     private static readonly (double Ratio, double Level)[] Warm = [(1, 1), (2, 0.18), (3, 0.04)];
     private static readonly (double Ratio, double Level)[] Soft = [(1, 1), (2, 0.1)];
     private static readonly (double Ratio, double Level)[] Pure = [(1, 1), (2, 0.04)];
     private static readonly (double Ratio, double Level)[] Thud = [(1, 1), (2, 0.25), (3, 0.06)];
 
-    // Rendered at the rate of the output last used; another rate renders again.
     private static readonly Rendering?[] Rendered = new Rendering?[Enum.GetValues<Cue>().Length];
     private static readonly Lock Gate = new();
-    // Under Gate: the stream playing now and the number of the last Play call.
     private static IAudioClient? _playing;
     private static int _generation;
 
-    /// <summary>Returns at once; the sound is prepared and started on a thread-pool thread.</summary>
     public static void Play(Cue cue)
     {
         int generation;
@@ -66,7 +57,6 @@ internal static class Sounds
             Guid iid = typeof(IAudioClient).GUID;
             Marshal.ThrowExceptionForHR(device.Activate(ref iid, ClsCtxAll, 0, out object o));
             client = (IAudioClient)o;
-            // Written in the output's own shared-mode format (32-bit float at its rate), so Windows converts nothing.
             Marshal.ThrowExceptionForHR(client.GetMixFormat(out nint mix));
             int rate;
             int channels;
@@ -120,7 +110,6 @@ internal static class Sounds
             Marshal.ThrowExceptionForHR(render.ReleaseBuffer(frames, 0));
             lock (Gate)
             {
-                // A newer sound already started: this one is dropped.
                 if (generation != _generation)
                 {
                     Close(client);
@@ -165,7 +154,6 @@ internal static class Sounds
         Marshal.FinalReleaseComObject(client);
     }
 
-    // Nothing is playing on the output, so it may be asleep.
     private static bool IsSilent(IMMDevice device)
     {
         Guid iid = typeof(IAudioMeterInformation).GUID;
@@ -182,9 +170,6 @@ internal static class Sounds
     private sealed record Voice(double Start, double Freq, double Length, double Gain, double Decay,
         (double Ratio, double Level)[] Partials, double Pan = 0, double GlideFrom = 0, double GlideTime = 0);
 
-    // Soft, low two-note chimes in the manner of the AirPods' own noise control tones. On rises a fifth (E4 to B4),
-    // Off falls back down it. Standard is one warm G4; Voice Isolation glides down into a pure A4 (focusing in); Wide
-    // Spectrum spreads C4, G4 and E5 across left, centre and right (opening up). Error is two low, muted taps.
     private static Voice[] Score(Cue cue) => cue switch
     {
         Cue.On => [new(0, 329.63, 0.34, 0.8, 0.2, Warm), new(0.09, 493.88, 0.46, 0.85, 0.26, Warm)],
@@ -211,7 +196,6 @@ internal static class Sounds
         return samples;
     }
 
-    // Interleaved float stereo at `rate`, peak-normalized to Peak.
     private static float[] Render(Cue cue, int rate)
     {
         Voice[] voices = Score(cue);
@@ -242,8 +226,6 @@ internal static class Sounds
         return samples;
     }
 
-    // Sine partials with an 8 ms raised-cosine attack and an exponential decay (higher partials fade sooner), a 15 ms
-    // fade at the end so nothing clicks, an optional pitch glide into the note and an equal-power pan.
     private static void Mix(float[] left, float[] right, Voice v, int rate)
     {
         const double Attack = 0.008;

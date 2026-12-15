@@ -1,10 +1,3 @@
-// wpods_native.dll: passive BLE Proximity Pairing watcher + BT audio KS one-shot connect/disconnect +
-// pause/resume of all playing media sessions (GSMTC) + default-output check + FTZ/DAZ for the mic stages.
-//
-// Apartments: the DLL never initializes COM on the caller's thread. On first use it calls
-// CoIncrementMTAUsage once (never released), which keeps the process MTA alive so that WinRT/COM
-// calls work on threads without COM init (they run as implicit MTA). STA threads (WinForms UI)
-// stay STA; the watcher and the MMDevice objects are agile/both-threaded, so any thread works.
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <mmdeviceapi.h>
@@ -37,15 +30,13 @@ using namespace winrt::Windows::Devices::Bluetooth::Advertisement;
 using namespace winrt::Windows::Media::Control;
 
 namespace {
-
 constexpr uint16_t kAppleCompanyId = 0x004C;
 constexpr uint8_t kProximityPairing = 0x07;
 
-SRWLOCK g_stateLock = SRWLOCK_INIT;    // serializes wpn_ble_start / wpn_ble_stop
-SRWLOCK g_callbackLock = SRWLOCK_INIT; // held while the callback runs, so stop can wait for it
+SRWLOCK g_stateLock = SRWLOCK_INIT;
+SRWLOCK g_callbackLock = SRWLOCK_INIT;
 wpn_adv_cb g_callback;
 void* g_context;
-// Raw ABI pointer instead of a winrt object: no static destructor releasing COM under the loader lock.
 void* g_watcher;
 winrt::event_token g_receivedToken;
 
@@ -58,25 +49,23 @@ struct Subscription {
     winrt::event_token token;
 };
 
-// Event subscriptions (SessionsChanged + PlaybackInfoChanged of every session) that notice playback started by the
-// user or another app while sessions are remembered. Created and destroyed only by the exported media functions.
 struct MediaWatch {
     GlobalSystemMediaTransportControlsSessionManager manager{ nullptr };
     winrt::event_token sessionsChanged;
     std::vector<Subscription> sessions;
 };
 
-SRWLOCK g_mediaLock = SRWLOCK_INIT; // serializes the exported media functions; the only writers of g_watch / g_generation
-SRWLOCK g_watchLock = SRWLOCK_INIT; // guards the fields below; never held across a WinRT call
-std::vector<std::wstring> g_pausedApps; // SourceAppUserModelIds of the sessions wpn_media_pause_all paused
-MediaWatch* g_watch;                    // raw pointer: no static destructor releasing COM under the loader lock
-uint32_t g_generation;                  // handlers of an older watch see a different value and do nothing
-int g_fewestPlaying;                    // fewest Playing sessions seen since the last pause; more = someone played
-bool g_dirty;                           // an event arrived since the evaluator last read the sessions
-bool g_resubscribe;                     // SessionsChanged arrived: subscribe the new session list
-bool g_evaluating;                      // an event thread runs evaluate_watch
+SRWLOCK g_mediaLock = SRWLOCK_INIT;
+SRWLOCK g_watchLock = SRWLOCK_INIT;
+std::vector<std::wstring> g_pausedApps;
+MediaWatch* g_watch;
+uint32_t g_generation;
+int g_fewestPlaying;
+bool g_dirty;
+bool g_resubscribe;
+bool g_evaluating;
 
-} // namespace
+}
 
 HRESULT ensure_mta()
 {
@@ -88,7 +77,6 @@ HRESULT ensure_mta()
 }
 
 namespace {
-
 void on_received(BluetoothLEAdvertisementWatcher const&, BluetoothLEAdvertisementReceivedEventArgs const& args)
 {
     for (auto const& manufacturerData : args.Advertisement().ManufacturerData()) {
@@ -120,14 +108,12 @@ void set_callback(wpn_adv_cb callback, void* context)
     ReleaseSRWLockExclusive(&g_callbackLock);
 }
 
-} // namespace
+}
 
-// BTHENUM\DEV_<address> devnode -> container ID shared by the device's audio endpoints.
 bool find_container_id(uint64_t address, GUID& containerId)
 {
     wchar_t prefix[32];
     int const prefixLength = swprintf_s(prefix, L"BTHENUM\\DEV_%012llX\\", address);
-    // Present devnodes only: stale non-present ones from earlier pairings carry the same address.
     ULONG const flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
     std::vector<wchar_t> ids;
     CONFIGRET cr;
@@ -159,9 +145,6 @@ bool find_container_id(uint64_t address, GUID& containerId)
 }
 
 namespace {
-
-// KS filter IDs (BTHENUM = A2DP, BTHHFENUM = Hands-Free) wired to the audio endpoints of the device; only the
-// Hands-Free ones when handsFreeOnly.
 std::vector<std::wstring> find_bt_audio_filters(IMMDeviceEnumerator* enumerator, uint64_t address, bool handsFreeOnly)
 {
     std::vector<std::wstring> filters;
@@ -246,7 +229,6 @@ int32_t send_oneshot(uint64_t address, ULONG propertyId, bool handsFreeOnly) noe
     }
 }
 
-// Waits for a WinRT async operation for at most kMediaTimeout; throws on timeout or failure.
 template <typename Operation>
 auto wait_result(Operation const& operation)
 {
@@ -268,7 +250,6 @@ bool is_playing(GlobalSystemMediaTransportControlsSession const& session)
     return session.GetPlaybackInfo().PlaybackStatus() == PlaybackStatus::Playing;
 }
 
-// Sessions that cannot be read (closing) count as not playing.
 int count_playing(winrt::Windows::Foundation::Collections::IVectorView<GlobalSystemMediaTransportControlsSession> const& sessions)
 {
     int playing = 0;
@@ -276,7 +257,6 @@ int count_playing(winrt::Windows::Foundation::Collections::IVectorView<GlobalSys
         try {
             playing += is_playing(session) ? 1 : 0;
         } catch (...) {
-            // Not counted.
         }
     }
     return playing;
@@ -288,7 +268,6 @@ void revoke(std::vector<Subscription>& subscriptions) noexcept
         try {
             subscription.session.PlaybackInfoChanged(subscription.token);
         } catch (...) {
-            // Session already gone.
         }
     }
     subscriptions.clear();
@@ -302,13 +281,11 @@ void release_watch(MediaWatch* watch) noexcept
     try {
         watch->manager.SessionsChanged(watch->sessionsChanged);
     } catch (...) {
-        // Manager already gone.
     }
     revoke(watch->sessions);
     delete watch;
 }
 
-// Under g_watchLock: forgets the remembered sessions and detaches the watch (release it after unlocking).
 MediaWatch* take_watch()
 {
     MediaWatch* const watch = g_watch;
@@ -333,16 +310,11 @@ std::vector<Subscription> subscribe_sessions(
                 on_media_event(generation, false);
             }) });
         } catch (...) {
-            // Closing session: not watched, as in count_playing.
         }
     }
     return subscriptions;
 }
 
-// One event thread at a time: re-reads the sessions after every event (a later event repeats the loop, so reads are
-// in order). A rise of the Playing count above the fewest seen since the pause means the user played a remembered
-// session or another app started playback: the remembered sessions are forgotten (the watch stays until the next
-// exported call replaces or releases it).
 void evaluate_watch() noexcept
 {
     while (true) {
@@ -369,15 +341,14 @@ void evaluate_watch() noexcept
             }
             playing = count_playing(sessions);
         } catch (...) {
-            // Unreadable now; the next event reads again.
         }
 
         AcquireSRWLockExclusive(&g_watchLock);
         if (g_watch && g_generation == generation) {
             if (subscribed) {
-                std::swap(g_watch->sessions, subscriptions); // subscriptions now holds the replaced ones
+                std::swap(g_watch->sessions, subscriptions);
             } else if (resubscribe) {
-                g_resubscribe = true; // GetSessions failed: the next event subscribes again
+                g_resubscribe = true;
             }
             if (playing > g_fewestPlaying) {
                 g_pausedApps.clear();
@@ -408,7 +379,7 @@ void on_media_event(uint32_t generation, bool sessionsChanged) noexcept
     }
 }
 
-} // namespace
+}
 
 int32_t __stdcall wpn_ble_start(wpn_adv_cb callback, void* ctx)
 {
@@ -451,9 +422,7 @@ void __stdcall wpn_ble_stop(void)
             watcher.Received(g_receivedToken);
             watcher.Stop();
         } catch (...) {
-            // Stop on an aborted watcher (radio off) may fail; the callback is cleared below regardless.
         }
-        // Waits for an in-flight callback; any later event sees no callback.
         set_callback(nullptr, nullptr);
     }
     ReleaseSRWLockExclusive(&g_stateLock);
@@ -498,7 +467,6 @@ int32_t __stdcall wpn_media_pause_all(void)
             }
         }
         if (!paused.empty()) {
-            // A fresh watch with a fresh baseline; its handlers stay inert until g_generation reaches theirs.
             AcquireSRWLockShared(&g_watchLock);
             uint32_t const generation = g_generation + 1;
             ReleaseSRWLockShared(&g_watchLock);
@@ -512,7 +480,6 @@ int32_t __stdcall wpn_media_pause_all(void)
                 watch->sessions = subscribe_sessions(sessions, generation);
                 playing = count_playing(sessions);
             } catch (...) {
-                // No watch: the paused sessions are still remembered for resume, only never forgotten early.
                 release_watch(watch);
                 watch = nullptr;
             }
@@ -526,9 +493,6 @@ int32_t __stdcall wpn_media_pause_all(void)
             g_resubscribe = false;
             ReleaseSRWLockExclusive(&g_watchLock);
             if (watch) {
-                // Replays an event dropped before the commit (e.g. a paused session leaving Playing after the
-                // baseline read). After unlocking: on_media_event takes g_watchLock. g_mediaLock stays held, so the
-                // watch cannot change before it runs.
                 on_media_event(generation, false);
             }
         }
@@ -560,7 +524,6 @@ int32_t __stdcall wpn_media_resume_paused(void)
                         if (session.GetPlaybackInfo().PlaybackStatus() != PlaybackStatus::Paused) {
                             continue;
                         }
-                        // Each remembered entry resumes at most one session of that app.
                         auto const app = std::find(apps.begin(), apps.end(), std::wstring_view{ session.SourceAppUserModelId() });
                         if (app == apps.end()) {
                             continue;

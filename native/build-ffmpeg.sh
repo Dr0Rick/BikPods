@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Configures, builds and installs a minimal LGPL FFmpeg with MSVC: avcodec (aac and sbc decoders, sbc encoder only;
-# sbc also does mSBC) + avutil + swresample.
-# --enable-small strips help/name strings; --optflags=-O2 keeps speed codegen (measured: same decode speed as plain
-# -O2, ~75 KB smaller; MSVC -O1 would be ~12% slower). -MT + -NODEFAULTLIB:libucrt.lib + ucrt.lib = hybrid CRT.
-# -guard:cf (compile + link) = Control Flow Guard.
-# Called by build-ffmpeg.ps1 from an MSVC x64 environment. Args: <source dir> <build dir> <install prefix>
 set -euo pipefail
 src=$1
 build=$2

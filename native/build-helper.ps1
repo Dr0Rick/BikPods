@@ -1,12 +1,7 @@
-# Builds wpods_native.dll (x64, MSVC /O2 /guard:cf, C++/WinRT from the Windows SDK, hybrid CRT: static vcruntime + system UCRT).
-# Compiles the pinned liblc3 release into it (LC3 codec, wrapped by helper\lc3.cpp).
-# Output: .build\native\bin\wpods_native.dll (import lib: .build\native\obj\helper\wpods_native.lib)
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 downloads many times slower while drawing the progress bar.
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
-# The newest installed Windows SDK with C++/WinRT (upstream builds with 10.0.28000.0; 10.0.26100.0 has every API used here).
 $Sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Directory |
     Where-Object { (Test-Path "$($_.FullName)\cppwinrt\winrt\base.h") -and [version]$_.Name -ge [version]'10.0.26100.0' } |
     Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty Name
@@ -44,7 +39,6 @@ if ($LASTEXITCODE) {
 }
 $lc3 = "$lc3Src\liblc3-$Lc3Version"
 
-# MSVC x64 environment, pinned to the SDK above.
 Import-Msvc $Sdk
 
 cl /nologo /c /std:c++20 /permissive- /W4 /WX /O2 /EHsc /MT /Gy /Gw /guard:cf /Brepro /DNOMINMAX /DWINRT_NO_SOURCE_LOCATION `
@@ -53,10 +47,7 @@ if ($LASTEXITCODE) {
     throw 'cl failed'
 }
 
-# liblc3 marks its API __declspec(dllexport) on Windows; this force-included header drops that so the DLL exports
-# only what wpods_native.def lists.
 Set-Content "$obj\lc3_no_export.h" "#include <lc3_private.h>`n#undef LC3_EXPORT`n#define LC3_EXPORT`n" -Encoding Ascii
-# Upstream's MSVC options (meson.build): /fp:fast, conversion warnings C4244 / C4305 off.
 $lc3Files = 'attdet', 'bits', 'bwdet', 'energy', 'lc3', 'ltpf', 'mdct', 'plc', 'sns', 'spec', 'tables', 'tns'
 New-Item -ItemType Directory "$obj\liblc3" | Out-Null
 cl /nologo /c /std:c11 /W3 /wd4244 /wd4305 /fp:fast /O2 /MT /Gy /Gw /guard:cf /Brepro "/I$lc3\include" "/FI$obj\lc3_no_export.h" `

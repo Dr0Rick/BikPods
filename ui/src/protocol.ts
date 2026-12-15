@@ -39,12 +39,10 @@ export type Conn =
 export type MicMode = 'standard' | 'voiceIsolation' | 'wideSpectrum';
 type HostSettings = {
   disableHandsFree: boolean;
-  // Low audio latency (sound) and low mic latency.
   lowLatency: boolean;
   lowLatencyMic: boolean;
   micMode: MicMode;
   duckPercent: number;
-  // Applies only where the caps contain 'hdVoice'.
   hdVoice: boolean;
 };
 export type MicSlot = 'mode' | 'enhancement';
@@ -151,8 +149,6 @@ export type ToastId =
   | 'restartToFinish'
   | 'bluetoothNative'
   | 'updateFailed';
-/* `ready` means downloaded, installed on the next WPods start; `checked` is true once one check has finished;
-   `dismissed` is the version whose update note the user hid. */
 export type UpdateInfo = {
   version: string;
   available: string | null;
@@ -186,10 +182,8 @@ export type MixerDevice = {
   flow: MixerFlow;
   state: MixerState;
   on: boolean;
-  // 0..100, kept while not picked.
   volume: number;
 };
-// Devices: inputs first, then outputs; in each, active ones first, then by name. Off: nothing plays, picks stay.
 export type Mixer = {
   devices: MixerDevice[];
   enabled: boolean;
@@ -225,7 +219,6 @@ export type HotkeyAction =
   | 'connection.off'
   | 'window.toggle';
 export type HotkeyStatus = 'ok' | 'toggle' | 'conflict' | 'taken' | 'reserved';
-// vk: Windows virtual-key code; mods: Alt 1, Ctrl 2, Shift 4, Win 8. `char` labels layout-dependent punctuation keys.
 export type Shortcut = { vk: number; mods: number };
 export type HotkeyItem = Shortcut & {
   action: HotkeyAction;
@@ -320,13 +313,10 @@ export type MainToHost =
         | 'setAutoUpdate'
         | 'setMixerEnabled'
         | 'setHotkeySounds'
-        // true while a hotkey is being recorded: the host lets go of every hotkey meanwhile.
         | 'recordHotkey';
       value: boolean;
     }
-  // The welcome page's content height in DIPs: the window opens at it.
   | { type: 'fitHeight'; height: number }
-  // null clears the hotkey.
   | { type: 'setHotkey'; name: HotkeyAction; value: Shortcut | null }
   | { type: 'setMediaAssist'; name: 'calls' | 'media'; value: boolean }
   | { type: 'setMicSide'; side: MicSide }
@@ -346,9 +336,7 @@ export type MainToHost =
   | { type: 'setMicModel'; mode: MicMode; name: string }
   | { type: 'setEnhancement'; value: string | null }
   | { type: 'setMixerSource'; id: string; value: boolean }
-  // preview: live while dragging, not saved; set: on release, saved.
   | { type: 'previewMixerVolume' | 'setMixerVolume'; id: string; value: number }
-  // value = show.
   | {
       type: 'setMixerFilter';
       name: 'disconnected' | 'disabled';
@@ -385,10 +373,8 @@ export type HostToOsd =
   | CommonMessage
   | ({ type: 'init' } & Labels & Prefs)
   | { type: 'osd'; seq: number; items: OsdItem[] }
-  // The window has the reported size; the page answers osdReady once it painted.
   | { type: 'osdPlaced' };
 
-// osdHidden carries the seq of the notification that faded out.
 export type OsdToHost =
   | { type: 'ready'; page: 'osd' }
   | { type: 'osdSize'; width: number; height: number }

@@ -194,7 +194,6 @@ const renderTitle = (): void => {
 };
 
 const renderPage = (): void => {
-  // An adapter WPods can't use leaves only its own page, the language page and the legal page.
   const top: PageName =
     requested === 'legal'
       ? 'legal'
@@ -221,7 +220,6 @@ const renderPage = (): void => {
     return;
   }
   const left = shown;
-  // Not only Back leaves a page: it is also replaced when the app state changes (no devices, restart needed).
   if (left) {
     built.get(left)?.page.leave?.();
   }
@@ -247,8 +245,6 @@ const renderPage = (): void => {
   navDir = 0;
 };
 
-// The welcome page asks for a window height that shows all of it: titlebar, body padding and its centred box's
-// content (the box itself stretches to the window, so its children are measured).
 const fitFirstRun = (page: HTMLElement): void => {
   const box = page.firstElementChild as HTMLElement;
   const top = (box.firstElementChild as HTMLElement).getBoundingClientRect()

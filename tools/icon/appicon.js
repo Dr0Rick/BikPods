@@ -1,9 +1,6 @@
-/* WPods app icon generator, trimmed verbatim from the design bundle (components/bundle.js).
-   Assigns window.WPods.appIcon(size): exact SVG for each rendition (16, 20, 24, 32 hinted; 40, 48, 64, 96, 256 from the master). */
 (function () {
   'use strict';
 
-  /* Shared bud silhouette (head + inner stem), used by the app icon. */
   function f(x) {
     return Math.round(x * 1000) / 1000;
   }
@@ -67,7 +64,6 @@
     );
   }
 
-  /* App icon */
   var APP_SMALL = {
     16: {
       rx: 3.5,

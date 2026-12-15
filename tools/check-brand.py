@@ -8,13 +8,11 @@ import sys
 
 ASSEMBLIES = ("BikPods.dll", "BikPods.Service.dll")
 REQUIRED = ("BikPods.exe", "BikPods.Service.exe", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "web/index.html", "wpods_native.dll")
-# String literals that would collide with an installed WPods.
 SHARED = ("SOFTWARE\\WPods", "Local\\WPods", "WPods.Aap", "WPods.Mic", "WPods.Service", "WPodsService", "WPods.exe", "wpods.log")
 PRESENT = {
     "BikPods.dll": ("SOFTWARE\\BikPods\\Service", "BikPods.Aap", "BikPods.Mic", "BikPodsService"),
     "BikPods.Service.dll": ("SOFTWARE\\BikPods\\Service", "BikPods.Aap", "BikPods.Mic", "BikPodsService"),
 }
-
 
 def main(folder: pathlib.Path) -> int:
     problems = [f"missing {name}" for name in REQUIRED if not (folder / name).is_file()]
@@ -34,12 +32,10 @@ def main(folder: pathlib.Path) -> int:
     locales = list((folder / "locales").glob("*.json"))
     for path in locales:
         labels = json.loads(path.read_text("utf-8-sig"))["labels"]
-        # Brand.Localize swaps the exact text "WPods"; any other spelling would stay visible.
         problems += [f"{path.name}: {key} spells the name differently" for key, text in labels.items()
                      if "wpods" in text.replace("WPods", "").lower()]
     print("\n".join(problems) or f"OK: {len(ASSEMBLIES)} assemblies, {len(locales)} locales")
     return 1 if problems or not locales else 0
-
 
 if __name__ == "__main__":
     sys.exit(main(pathlib.Path(sys.argv[1])))

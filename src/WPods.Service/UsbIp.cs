@@ -6,7 +6,6 @@ using System.Text;
 
 namespace WPods.Service;
 
-/// <summary>USB/IP wire format (big-endian, 48-byte URB headers) shared by the radio and the mic.</summary>
 internal static class UsbIp
 {
     public const uint CmdSubmit = 1;
@@ -25,10 +24,8 @@ internal static class UsbIp
 
     public static void P32(Span<byte> b, int offset, uint value) => BinaryPrimitives.WriteUInt32BigEndian(b[offset..], value);
 
-    /// <summary>USB string descriptor 0: the supported languages, English (US) only.</summary>
     public static readonly byte[] EnglishLanguages = [4, 0x03, 0x09, 0x04];
 
-    /// <summary>A USB string descriptor (UTF-16LE).</summary>
     public static byte[] StringDescriptor(string s)
     {
         byte[] u = Encoding.Unicode.GetBytes(s);
@@ -39,7 +36,6 @@ internal static class UsbIp
         return d;
     }
 
-    /// <summary>Win32 error of a WinUSB transfer -> Linux errno for RET_SUBMIT.</summary>
     public static int Errno(int win32) => win32 switch
     {
         995 => ECONNRESET,
@@ -48,7 +44,6 @@ internal static class UsbIp
         _ => EPROTO,
     };
 
-    /// <summary>usbip_usb_device (312 bytes) for an import reply.</summary>
     public static byte[] DeviceInfo(string busId, byte[] device, byte[] config, uint speed)
     {
         var b = new byte[312];
@@ -72,7 +67,6 @@ internal static class UsbIp
         return b;
     }
 
-    /// <summary>RET_SUBMIT for a non-isochronous URB.</summary>
     public static byte[] Ret(uint seq, int status, uint actual, ReadOnlySpan<byte> data)
     {
         var b = new byte[48 + data.Length];
@@ -94,13 +88,6 @@ internal static class UsbIp
         return b;
     }
 
-    /// <summary>
-    /// RET_SUBMIT for an isochronous URB as usbip-win2 expects it: IN data packed back to back, descriptors keep the
-    /// CMD_SUBMIT offsets and lengths, error_count = packets with nonzero status (all of them fails the whole URB).
-    /// IN packets that carry data (or failed) go to the first descriptors, in order: usbip-win2 receives the packed data at
-    /// the buffer's start and moves each packet to its offset, so a packet reported further back leaves a copy at the
-    /// start that Windows' Bluetooth driver reads as one more SCO packet (every call audio frame twice: slow motion).
-    /// </summary>
     public static byte[] RetIso(uint seq, int status, uint startFrame, byte[] cmdDescriptors, int packets, bool isIn, IsoResult? result)
     {
         using var payload = new MemoryStream();
@@ -116,7 +103,6 @@ internal static class UsbIp
             int packetStatus = EXDEV;
             if (result is { } r && isIn)
             {
-                // Descriptor i takes the next packet that has data or failed; the rest stay empty and successful.
                 packetStatus = 0;
                 while (next < packets && r.Actual[next] <= 0 && r.Status[next] == 0)
                 {
@@ -163,10 +149,6 @@ internal static class UsbIp
     }
 }
 
-/// <summary>
-/// USB/IP server on 127.0.0.1 (random port) for usbip-win2's virtual host controller. An import is accepted only while
-/// the service itself attaches that bus id; every other connection is refused.
-/// </summary>
 internal sealed class UsbIpServer : IDisposable
 {
     private static readonly string UsbipExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "USBip", "usbip.exe");
@@ -176,7 +158,6 @@ internal sealed class UsbIpServer : IDisposable
     private readonly Dictionary<string, Armed> _armed = [];
     private const int SystemProcess = 4;
 
-    // An attach in progress; UsbipProcess is 0 until usbip.exe started. Fields under _lock.
     private sealed class Armed(byte[] info, TaskCompletionSource<TcpClient> done)
     {
         public byte[] Info { get; } = info;
@@ -184,7 +165,6 @@ internal sealed class UsbIpServer : IDisposable
         public int UsbipProcess;
     }
 
-    // The process that owns the other end of a loopback connection (-1 when not found).
     private unsafe int PeerProcess(TcpClient client)
     {
         if (client.Client.RemoteEndPoint is not IPEndPoint remote)
@@ -202,8 +182,6 @@ internal sealed class UsbIpServer : IDisposable
             {
                 return -1;
             }
-            // MIB_TCPTABLE_OWNER_PID: count, then rows of state, local addr, local port, remote addr, remote port, pid
-            // (ports in network byte order in the low 16 bits).
             uint count = *(uint*)t;
             uint* row = (uint*)(t + 4);
             for (uint i = 0; i < count; i++, row += 6)
@@ -235,24 +213,12 @@ internal sealed class UsbIpServer : IDisposable
 
     public static bool ClientInstalled => File.Exists(UsbipExe);
 
-    /// <summary>
-    /// Turns usbip-win2's shutdown task off or back on. Even if the restart is cancelled, it closes the connections but
-    /// leaves the devices plugged in, and devices attached later stay dead. The service unplugs its own devices.
-    /// </summary>
     public static void SetShutdownTask(bool enabled) =>
         Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), $"{(enabled ? "enable" : "disable")} usbip-win2's shutdown task",
             "/Change", "/TN", ShutdownTask, enabled ? "/ENABLE" : "/DISABLE");
 
-    /// <summary>
-    /// Unplugs the virtual device on usbip-win2's <paramref name="port"/>; closing the connection alone makes usbip-win2
-    /// keep reconnecting it.
-    /// </summary>
     public static void Detach(int port) => Run(UsbipExe, $"detach port {port}", "detach", "-p", port.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-    /// <summary>
-    /// Cancels usbip-win2's reconnect attempts for <paramref name="busId"/>: after an attach it retries lost connections
-    /// on its own (from 30 s, up to 20 times; `--once` covers only the first attach), even for a device already gone.
-    /// </summary>
     public void StopReconnect(string busId) =>
         Run(UsbipExe, $"stop reconnecting {busId}", "-t", Port.ToString(System.Globalization.CultureInfo.InvariantCulture), "attach", "-r", "127.0.0.1", "-b", busId, "--stop");
 
@@ -283,10 +249,6 @@ internal sealed class UsbIpServer : IDisposable
         Log.Info("usbip", $"{what}: exit {(p.HasExited ? p.ExitCode : -1)} {(output.Result + errors.Result).Trim()}");
     }
 
-    /// <summary>
-    /// Runs usbip-win2's attach for <paramref name="busId"/>; returns the connection and usbip-win2 port once the import
-    /// was answered with <paramref name="deviceInfo"/>. Throws on failure or after 30 s.
-    /// </summary>
     public async Task<(TcpClient Client, int Port)> AttachAsync(string busId, byte[] deviceInfo, CancellationToken cancel)
     {
         var done = new TaskCompletionSource<TcpClient>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -308,8 +270,6 @@ internal sealed class UsbIpServer : IDisposable
             {
                 psi.ArgumentList.Add(a);
             }
-            // usbip-win2's default zero-copy receive completes IN transfers with their buffer still locked (bugcheck 0x4E
-            // once Bluetooth frees one); low-latency copies instead. usbip-win2 before 0.9.8.0 has no such option.
             FileVersionInfo usbip = FileVersionInfo.GetVersionInfo(UsbipExe);
             if (new Version(usbip.FileMajorPart, usbip.FileMinorPart, usbip.FileBuildPart, usbip.FilePrivatePart) >= new Version(0, 9, 8, 0))
             {
@@ -345,7 +305,6 @@ internal sealed class UsbIpServer : IDisposable
                 throw new InvalidOperationException($"usbip attach {busId} failed ({p.ExitCode}): {text}");
             }
             TcpClient client = await done.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-            // "successfully attached to port N"
             int at = text.LastIndexOf("port ", StringComparison.Ordinal);
             int port = at >= 0 && int.TryParse(text.AsSpan(at + 5).TrimEnd(), out int n) ? n : 0;
             return (client, port);
@@ -386,7 +345,6 @@ internal sealed class UsbIpServer : IDisposable
         }
     }
 
-    // OP_REQ_IMPORT for an armed bus id -> OP_REP_IMPORT + device info, and the connection goes to the attacher.
     private async Task HandshakeAsync(TcpClient client)
     {
         client.NoDelay = true;
@@ -406,8 +364,6 @@ internal sealed class UsbIpServer : IDisposable
             var bus = new byte[32];
             await s.ReadExactlyAsync(bus, timeout.Token).ConfigureAwait(false);
             string busId = Encoding.ASCII.GetString(bus).TrimEnd('\0');
-            // Only usbip-win2 may import: the usbip.exe this service started, or its driver (System, which no program
-            // can be). Other local programs are refused and the attach stays armed.
             int peer = PeerProcess(client);
             Armed? entry;
             bool armed;

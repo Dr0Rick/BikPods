@@ -1,16 +1,14 @@
-# Builds the native DLLs, the web UI, the app and the service, and packs them into dist\BikPods-Setup.exe.
 param(
-    [switch]$SkipNative # never build the native DLLs (use .build\native\bin as is)
+    [switch]$SkipNative
 )
 $ErrorActionPreference = 'Stop'
 
-$Version = '0.4.5' # the only place the product version is defined (app and installer)
+$Version = '0.4.5'
 
 $root = $PSScriptRoot
 $build = Join-Path $root '.build'
 $shell = (Get-Process -Id $PID).Path
 
-# Child process: the scripts change their environment (MSVC vars) and must not leak it into this session.
 function Invoke-Script([string]$Script) {
     & $shell -NoProfile -File (Join-Path $root $Script)
     if ($LASTEXITCODE -ne 0) {
@@ -20,7 +18,6 @@ function Invoke-Script([string]$Script) {
 
 if (-not $SkipNative) {
     $nativeBin = Join-Path $build 'native\bin'
-    # Downloaded mic models that WPods.csproj ships from models\.
     $fetched = 'dpdfnet2_48khz_hr', 'dpdfnet8_48khz_hr', 'fastenhancer48k_t', 'fastenhancer48k_b', 'fastenhancer48k_s',
         'fastenhancer48k_m', 'fastenhancer48k_l', 'gtcrn_simple', 'fevd_gtcrn_spec'
     $native = @(
@@ -30,7 +27,6 @@ if (-not $SkipNative) {
         @{ Script = 'native\build-deepfilter.ps1'; Outputs = 'deepfilter.dll', 'DeepFilterNet3_onnx.tar.gz' },
         @{ Script = 'native\build-webrtc-apm.ps1'; Outputs = 'webrtc_apm.dll' },
         @{ Script = 'native\fetch-models.ps1'; Outputs = @('onnxruntime.dll') + ($fetched | ForEach-Object { "models\$_.onnx" }) },
-        # Exports with a pinned venv under .build\native.
         @{ Script = 'native\export-models.ps1'; Outputs = 'models\nsnet2_48k.onnx' }
     )
     foreach ($step in $native) {
@@ -43,14 +39,11 @@ if (-not $SkipNative) {
     }
 }
 
-# usbip-win2 installer for Setup; downloaded again only when its SHA-256 does not match.
 Invoke-Script 'native\fetch-usbip.ps1'
 
-# Web UI: ui\ builds into src\WPods\web (generated, not committed).
 $ui = Join-Path $root 'ui'
 Push-Location $ui
 try {
-    # node_modules\.package-lock.json missing or older than package-lock.json means stale dependencies.
     $installed = Get-Item (Join-Path $ui 'node_modules\.package-lock.json') -ErrorAction Ignore
     if (-not $installed -or (Get-Item (Join-Path $ui 'package-lock.json')).LastWriteTimeUtc -gt $installed.LastWriteTimeUtc) {
         npm ci

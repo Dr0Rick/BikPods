@@ -19,7 +19,6 @@ type Item = {
 };
 type Filter = 'disconnected' | 'disabled';
 
-// A picked device always shows, whatever the filters.
 const filtered = (d: MixerDevice): boolean => {
   const m = store.mixer;
   if (d.on || d.state === 'active') {
@@ -29,7 +28,6 @@ const filtered = (d: MixerDevice): boolean => {
   return d.state === 'disabled' ? m.hideDisabled : m.hideDisconnected;
 };
 
-// Moves rows only when the order changed, so the focused row keeps its focus.
 const place = (list: HTMLElement, nodes: HTMLElement[]): void => {
   const children = list.children;
   if (
@@ -176,7 +174,6 @@ export const createMixer = (ctx: Ctx): Page => {
   const render = (): void => {
     const m = store.mixer;
     setChecked(enabled.input, m.enabled);
-    // Off: the picks stay editable but look inactive, since nothing plays.
     setClass(inputGroup, 'wp-mixer--off', !m.enabled);
     setClass(outputGroup, 'wp-mixer--off', !m.enabled);
     setChecked(showDisconnected.input, !m.hideDisconnected);

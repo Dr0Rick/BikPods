@@ -13,7 +13,6 @@ public class SmartRoutingTests
     [Fact]
     public void Connected_devices_are_read_from_a_real_packet()
     {
-        // Log 2026-12-15 14:52:47.743: the iPhone joined, 50 ms before the AirPods dropped the PC.
         Assert.Equal([Phone, Pc], SmartRouting.ConnectedDevices(Hex("040004002E0001000202BBBB000002010002AAAA0000010206"))!);
         Assert.Equal([Pc], SmartRouting.ConnectedDevices(Hex("040004002E0001000102AAAA0000010206"))!);
     }
@@ -29,7 +28,6 @@ public class SmartRoutingTests
     [Fact]
     public void Audio_source_is_read_from_real_packets()
     {
-        // The address is reversed in this message; 0x22 = media + mic.
         Assert.Equal(new AudioSource(Pc, 0x22), SmartRouting.Source(Hex("040004000E00010000AAAA0222")));
         Assert.Equal(new AudioSource(Pc, 0x00), SmartRouting.Source(Hex("040004000E00010000AAAA0200")));
         Assert.Null(SmartRouting.Source(Hex("040004002E0001000102AAAA0000010206")));
@@ -62,7 +60,6 @@ public class SmartRoutingTests
     public void Introduction_matches_the_known_layout()
     {
         byte[] packet = SmartRouting.Introduce(Pc, Phone);
-        // 04 00 04 00, opcode 0x10, target address reversed, length, 01, dictionary of 5.
         Assert.Equal("04000400" + "1000" + "020000BBBB02" + "5200" + "01E5", Convert.ToHexString(packet)[..32]);
         Assert.Equal(4 + 2 + 90, packet.Length);
         string text = Encoding.Latin1.GetString(packet);
@@ -85,7 +82,6 @@ public class SmartRoutingTests
         byte[] theirs = SmartRouting.TakeOver(Pc);
         theirs[4] = 0x11;
         Assert.True(SmartRouting.IsTakenOver(theirs));
-        // Our own outgoing message (0x10) and other relays are not.
         Assert.False(SmartRouting.IsTakenOver(SmartRouting.TakeOver(Pc)));
         byte[] other = SmartRouting.Introduce(Phone, Pc);
         other[4] = 0x11;

@@ -1,9 +1,4 @@
-# Builds minimal LGPL FFmpeg DLLs (avcodec with only the aac and sbc decoders and the sbc encoder, avutil, swresample), x64, MSVC.
-# Hybrid CRT (static vcruntime + system UCRT): DLLs import only Windows/UCRT DLLs and each other.
-# Needs MSYS2 at C:\msys64 (pinned make, diffutils, nasm packages are installed by this script).
-# Output: .build\native\bin\{avcodec,avutil,swresample}-*.dll (headers + import libs: .build\native\ffmpeg)
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 downloads many times slower while drawing the progress bar.
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
@@ -11,8 +6,6 @@ $Version = '7.1.5'
 $Url = "https://ffmpeg.org/releases/ffmpeg-$Version.tar.xz"
 $Sha256 = 'DE668509CAF9E35E3CD162473441FDB29538C6D96ED080292B3CF9E6FC5D558F'
 
-# MSYS2 build tools, exact package files (installed with pacman -U). Their dependencies (sh, libintl, libiconv) are
-# part of the base MSYS2 install.
 $MsysRepo = 'https://repo.msys2.org/msys/x86_64'
 $MsysPackages = [ordered]@{
     'make-4.4.1-3-x86_64.pkg.tar.zst'     = 'AF0BDBA17F06FE037F0194069ADAA31A8FE45F1A11381501896AEA1FAE37BD5D'
@@ -41,7 +34,6 @@ if ($LASTEXITCODE) {
     throw 'tar failed'
 }
 
-# MSYS2 paths, single-quoted for the shell.
 $packages = foreach ($name in $MsysPackages.Keys) {
     Get-Pinned "$MsysRepo/$name" "$dl\$name" $MsysPackages[$name]
     "'$(& 'C:\msys64\usr\bin\cygpath.exe' -u "$dl\$name")'"
@@ -51,7 +43,6 @@ if ($LASTEXITCODE) {
     throw 'pacman failed'
 }
 
-# MSVC x64 environment, inherited by the MSYS2 shell.
 Import-Msvc
 $env:MSYS2_PATH_TYPE = 'inherit'
 

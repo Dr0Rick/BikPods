@@ -15,7 +15,6 @@ type ModelGroup = { rows: Map<string, HTMLButtonElement>; check: Mark };
 const MODES: MicMode[] = ['standard', 'voiceIsolation', 'wideSpectrum'];
 const MODE_MIN = 1;
 const RAW = 'raw';
-// MMAC/s from which the hint shows GMAC/s.
 const GMAC = 1000;
 
 export const createMicModes = (ctx: Ctx): Page => {

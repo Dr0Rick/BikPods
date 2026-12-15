@@ -75,8 +75,6 @@ export const createDeviceMenu = (o: {
 
     return item;
   };
-  /* Keyed by device id so a still-present item keeps its focus; a focused item that moves or goes away hands focus
-     back while the menu is open. */
   const syncItems = (): void => {
     const active = document.activeElement;
     const ids = new Set<DeviceId>();

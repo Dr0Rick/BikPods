@@ -3,10 +3,6 @@ using WPods.Service;
 
 namespace WPods.Tests;
 
-/// <summary>
-/// The A2DP stream while the AirPods are shared with an iPhone, in the order of the log of 2026-12-15 15:37: the iPhone
-/// takes over, the AirPods suspend the stream, sound starts here, this PC owns the connection again.
-/// </summary>
 public class SharedAirPodsTests
 {
     private const ushort Handle = 0x100;
@@ -35,18 +31,16 @@ public class SharedAirPodsTests
             }
             _toAirPods.Add((cid, packet[8..]));
         });
-        Event(0x0E, 0x01, 0x03, 0x0C, 0x00);                               // HCI_Reset done: ACL data is framed
-        Event(0x0E, 0x01, 0x05, 0x10, 0x00, 0xFD, 0x03, 0xFF, 0x08, 0x00, 0x00, 0x00); // 8 buffers of 1021 bytes
-        Event(0x0E, 0x01, 0x09, 0x10, 0x00, 0x01, 0x00, 0x00, 0xAA, 0xAA, 0x02); // this PC's address
+        Event(0x0E, 0x01, 0x03, 0x0C, 0x00);
+        Event(0x0E, 0x01, 0x05, 0x10, 0x00, 0xFD, 0x03, 0xFF, 0x08, 0x00, 0x00, 0x00);
+        Event(0x0E, 0x01, 0x09, 0x10, 0x00, 0x01, 0x00, 0x00, 0xAA, 0xAA, 0x02);
         Event(0x03, 0x00, 0x00, 0x01, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x01, 0x00);
         Event(0x08, 0x00, 0x00, 0x01, 0x01);
-        // Windows opens the AVDTP signaling and media channels; the AirPods accept both.
         OpenWindowsChannel(0x05, WindowsSignal, AirPodsSignal);
         Windows(AirPodsSignal, 0x10, Open, 0x08);
         AirPods(WindowsSignal, 0x12, Open);
         OpenWindowsChannel(0x06, WindowsMedia, AirPodsMedia);
         OpenAap();
-        // Windows plays.
         Windows(AirPodsSignal, 0x20, Start, 0x08);
         AirPods(WindowsSignal, 0x22, Start);
         _toAirPods.Clear();
@@ -58,10 +52,8 @@ public class SharedAirPodsTests
     {
         Connected(2);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
-        // Answered for Windows, which never hears of it: told, it would not start its stream again by itself.
         Assert.Equal([(AirPodsSignal, new byte[] { 0x52, Suspend })], _toAirPods, Same);
         Assert.Empty(FromAirPods());
-        // What Windows still plays goes nowhere.
         Assert.True(Media());
     }
 
@@ -86,7 +78,6 @@ public class SharedAirPodsTests
     public void Sound_that_starts_here_meanwhile_waits_for_the_ownership()
     {
         Connected(2);
-        // Windows paused, then the iPhone takes over, then Windows plays again.
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         Source(Phone, 0x02);
         Assert.True(Windows(AirPodsSignal, 0x30, Suspend, 0x08));
@@ -160,7 +151,6 @@ public class SharedAirPodsTests
     [Fact]
     public void With_the_iphone_paused_new_sound_here_plays_at_once()
     {
-        // Log 15:39:54 to 15:40:07: the iPhone played, paused, then Windows started on its own.
         Connected(2);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         Source(Phone, 0x02);
@@ -176,7 +166,6 @@ public class SharedAirPodsTests
     [Fact]
     public void An_iphone_listed_as_gone_does_not_count()
     {
-        // Log 15:38:18: still listed after the AirPods lost it, with state 0.
         Connected(2, phoneState: 0);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         Assert.Single(FromAirPods());
@@ -197,7 +186,6 @@ public class SharedAirPodsTests
         Assert.False(Media());
         byte[] again = Assert.Single(_toAirPods).Data;
         Assert.Equal(Start, again[1]);
-        // Not once per packet.
         Assert.False(Media());
         Assert.Single(_toAirPods);
         AirPods(WindowsSignal, (byte)((again[0] & 0xF0) | 0x03), Start, 0x08, 0x31);
@@ -211,7 +199,6 @@ public class SharedAirPodsTests
     [Fact]
     public async Task Without_media_the_airpods_are_not_left_waiting()
     {
-        // They reset after 10 s without sound and lose the iPhone (log 15:33:23, 15:37:41, 15:40:31).
         Connected(2);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         _toAirPods.Clear();
@@ -221,7 +208,6 @@ public class SharedAirPodsTests
         byte[] suspend = Assert.Single(_toAirPods).Data;
         Assert.Equal(Suspend, suspend[1]);
         Accept(Suspend);
-        // Started again only by Windows' sound, not by the answer.
         Assert.Empty(_toAirPods);
         Assert.False(Media());
         Assert.Equal(Start, Assert.Single(_toAirPods).Data[1]);
@@ -256,7 +242,6 @@ public class SharedAirPodsTests
     public void A_packet_longer_than_its_message_is_harmless(int declared)
     {
         Connected(2);
-        // The bytes after the declared L2CAP length look like a SUSPEND, or like an answer to a command of ours.
         foreach (byte first in (byte[])[0x50, 0x52, 0x53, 0x82])
         {
             byte[] packet = Acl(WindowsSignal, 2, [first, Suspend, 0x04, 0x00]);
@@ -264,12 +249,10 @@ public class SharedAirPodsTests
             _proxy.FeedAcl(packet);
         }
         FromAirPods();
-        // The proxy still works.
         AirPods(WindowsSignal, 0x60, Suspend, 0x04);
         _toAirPods.Clear();
         Ownership(true);
         Assert.Contains(_toAirPods, p => p.Cid == AirPodsSignal && p.Data[1] == Start);
-        // An answer cut short while a command of ours waits for it.
         byte[] answer = Acl(WindowsSignal, 2, [(byte)((_toAirPods[^1].Data[0] & 0xF0) | 0x02), Start]);
         BinaryPrimitives.WriteUInt16LittleEndian(answer.AsSpan(4), 1);
         _proxy.FeedAcl(answer);
@@ -299,7 +282,6 @@ public class SharedAirPodsTests
         _proxy.Send(_channel!, [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x06, 0x01, 0x00, 0x00, 0x00]);
         Ownership(true);
         Accept(Start);
-        // The iPhone takes over again within the 500 ms the proxy waits for the ownership report.
         AirPods(WindowsSignal, 0x60, Suspend, 0x04);
         Source(Phone, 0x02);
         _toAirPods.Clear();
@@ -311,7 +293,6 @@ public class SharedAirPodsTests
     [Fact]
     public async Task Owned_but_not_played_the_stream_is_restarted()
     {
-        // The iPhone is quiet, Windows' START goes through, then the ownership comes and the AirPods stop playing this PC.
         Connected(2);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         Windows(AirPodsSignal, 0x30, Suspend, 0x08);
@@ -324,7 +305,6 @@ public class SharedAirPodsTests
         _toAirPods.Clear();
         await Task.Delay(700);
         Assert.Equal(Suspend, Assert.Single(_toAirPods).Data[1]);
-        // "Bad state" (0x31): they had stopped it already. Windows' media starts it again.
         Refuse(Suspend, 0x31);
         Assert.False(Media());
         Assert.Equal(Start, Assert.Single(_toAirPods).Data[1]);
@@ -346,9 +326,6 @@ public class SharedAirPodsTests
     [Fact]
     public void Windows_gets_every_dropped_packet_reported_in_a_transfer_of_its_own()
     {
-        // Windows has 4 packets on the way at most and reads one event per transfer: an event glued to another one is
-        // lost, and after four lost reports it sends nothing to the AirPods any more (2026-12-15 15:59: no sound, and
-        // Disconnect hung).
         Connected(2);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         Events();
@@ -362,7 +339,6 @@ public class SharedAirPodsTests
                 windowsCredits--;
                 dropped++;
             }
-            // An LE advertising report from the controller arrives between them.
             Event(0x3E, 0x02, 0x01, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x00, 0xB0);
             byte[] transfer = new byte[64];
             for (int i = 0; i < 3 && _proxy.Take(events: true, transfer, out _) is > 0 and int n; i++)
@@ -392,20 +368,17 @@ public class SharedAirPodsTests
     [Fact]
     public async Task While_held_the_airpods_are_asked_for_a_sign_of_life_so_windows_gets_its_answers()
     {
-        // What the proxy answers itself reaches Windows only with the controller's next event or packet.
         Connected(2);
         AirPods(WindowsSignal, 0x50, Suspend, 0x04);
         Source(Phone, 0x02);
         Assert.True(Windows(AirPodsSignal, 0x30, Suspend, 0x08));
         byte[] echo = Assert.Single(_echoes);
         Assert.Equal((0x08, 4), (echo[0], echo.Length));
-        // Not for every dropped packet, but the last one is followed by one too.
         Assert.True(Media());
         Assert.True(Media());
         Assert.Single(_echoes);
         await Task.Delay(200);
         Assert.Equal(2, _echoes.Count);
-        // The answers are the proxy's: Windows sees only its SUSPEND accepted.
         foreach (byte[] e in _echoes)
         {
             AirPods(0x0001, 0x09, e[1], 0x00, 0x00);
@@ -444,11 +417,8 @@ public class SharedAirPodsTests
         }
     }
 
-    // ---- Simulated traffic ----
-
     private const ulong Pc = 0x02AAAA000001, Phone = 0x02BBBB000002;
 
-    // The AirPods accept the command of ours they got last.
     private void Accept(byte signal)
     {
         byte[] sent = _toAirPods.Last(p => p.Cid == AirPodsSignal && p.Data[1] == signal).Data;
@@ -482,14 +452,12 @@ public class SharedAirPodsTests
         return packet;
     }
 
-    // Windows sends; true when the proxy keeps it from the radio.
     private bool Windows(ushort cid, params byte[] data) => _proxy.FilterWindowsAcl(Acl(cid, 0, data));
 
     private bool Media() => Windows(AirPodsMedia, 0x80, 0x60, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
 
     private void AirPods(ushort cid, params byte[] data) => _proxy.FeedAcl(Acl(cid, 2, data));
 
-    // Packets Windows got since the last call.
     private List<byte[]> FromAirPods()
     {
         var packets = new List<byte[]>();

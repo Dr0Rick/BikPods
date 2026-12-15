@@ -1,6 +1,4 @@
-# Fetches the pinned, SHA-256 checked usbip-win2 installer (BSD-2-Clause) that WPods-Setup bundles.
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 downloads many times slower while drawing the progress bar.
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 

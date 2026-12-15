@@ -2,11 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Audio;
 
-/// <summary>
-/// FFmpeg audio decoder ("aac" for AAC-ELD, "sbc" for mSBC), or raw s16 PCM, plus the resampler to mono 48 kHz float
-/// (-1..1 full scale, not clipped). Not thread-safe: one caller (the mic thread). Constructors throw when FFmpeg is
-/// missing or rejects the config.
-/// </summary>
 internal sealed unsafe partial class FfmpegDecoder : IDisposable
 {
     internal const string AvCodec = "avcodec-61";
@@ -14,14 +9,13 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
     internal const string SwResample = "swresample-5";
 
     private const int MaxUnitLength = 1024;
-    private const int PaddingSize = 64; // AV_INPUT_BUFFER_PADDING_SIZE
-    internal const int ErrorAgain = -11; // AVERROR(EAGAIN)
+    private const int PaddingSize = 64;
+    internal const int ErrorAgain = -11;
     internal const int LogLevelError = 16;
-    internal const int SampleFormatS16 = 1; // AV_SAMPLE_FMT_S16
-    internal const int SampleFormatFloat = 3; // AV_SAMPLE_FMT_FLT (packed; mono, so one plane)
+    internal const int SampleFormatS16 = 1;
+    internal const int SampleFormatFloat = 3;
     internal const int OutputRate = 48_000;
 
-    // FFmpeg 7.1 x64 field offsets (avcodec-61 / avutil-59 ABI, checked with offsetof against the build headers).
     private const int ContextExtradata = 72;
     private const int ContextExtradataSize = 80;
     internal const int ContextTimeBase = 84;
@@ -37,20 +31,15 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
     internal const int FrameChannelLayout = 408;
     internal const int ChannelLayoutSize = 24;
 
-    // ER AAC-ELD (AOT 39), 48 kHz index, mono, 480-sample frames.
     private static ReadOnlySpan<byte> StereoMicConfig => [0xF8, 0xE6, 0x30, 0x00];
 
     private readonly byte* _unit;
-    // Rate the decoded frames are resampled from.
     private readonly int _streamRate;
     private byte* _context;
     private byte* _packet;
     private byte* _frame;
     private void* _resampler;
 
-    /// <param name="config">Codec extradata (the AAC AudioSpecificConfig), empty for none.</param>
-    /// <param name="contextRate">Sample rate set on the codec context before open, 0 for none.</param>
-    /// <param name="streamRate">Rate of the decoded frames, which may differ from what the config declares.</param>
     public FfmpegDecoder(string codec, ReadOnlySpan<byte> config, int contextRate, int streamRate)
     {
         _streamRate = streamRate;
@@ -68,7 +57,6 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
             }
             if (config.Length > 0)
             {
-                // Freed by avcodec_free_context.
                 byte* extradata = (byte*)av_mallocz((nuint)(config.Length + PaddingSize));
                 if (extradata is null)
                 {
@@ -78,7 +66,6 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
                 *(byte**)(_context + ContextExtradata) = extradata;
                 *(int*)(_context + ContextExtradataSize) = config.Length;
             }
-            // FFmpeg 7.1 needs the rate set before open for ELD, despite the ASC.
             if (contextRate > 0)
             {
                 *(int*)(_context + ContextSampleRate) = contextRate;
@@ -97,7 +84,6 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
         }
     }
 
-    /// <summary>Raw mono s16le PCM at <paramref name="pcmRate"/>: only resampled.</summary>
     public FfmpegDecoder(int pcmRate)
     {
         _streamRate = pcmRate;
@@ -111,13 +97,8 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
         }
     }
 
-    /// <summary>The AirPods' 0x58 stereo mic stream: the ASC declares 48 kHz, but 480-sample frames come at 64 kHz.</summary>
     public static FfmpegDecoder StereoMic() => new("aac", StereoMicConfig, OutputRate, 64_000);
 
-    /// <summary>
-    /// Decodes one unit (1..1024 bytes; raw PCM: even length) and appends the resampled samples to
-    /// <paramref name="output"/>. Returns the sample count, or -1 when FFmpeg rejected the unit (the decoder stays usable).
-    /// </summary>
     public int Decode(ReadOnlySpan<byte> unit, Span<float> output)
     {
         if (unit.Length > MaxUnitLength)
@@ -143,7 +124,6 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
             int total = 0;
             while (true)
             {
-                // receive_frame unrefs the previous frame itself.
                 int result = avcodec_receive_frame(_context, _frame);
                 if (result == ErrorAgain)
                 {
@@ -164,7 +144,6 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
         }
     }
 
-    /// <summary>Drops decoder state (call after a gap in the stream).</summary>
     public void Flush()
     {
         if (_context is not null)
@@ -193,11 +172,9 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
         NativeMemory.Free(_unit);
     }
 
-    // Configured once, from the first decoded frame's layout and format (or the raw PCM input).
     private bool CreateResampler(byte* inLayout, int inFormat)
     {
         byte* mono = stackalloc byte[ChannelLayoutSize];
-        // Default native-order layout: nothing to uninit.
         av_channel_layout_default(mono, 1);
         void* resampler = null;
         if (swr_alloc_set_opts2(&resampler, mono, SampleFormatFloat, OutputRate, inLayout, inFormat, _streamRate, 0, null) < 0)
@@ -268,17 +245,10 @@ internal sealed unsafe partial class FfmpegDecoder : IDisposable
     internal static partial void swr_free(void** resampler);
 }
 
-/// <summary>
-/// Mono 48 kHz float (-1..1) resampled to an FFmpeg audio encoder's rate and encoded ("sbc" with msbc=1 for mSBC), or
-/// only resampled to raw s16le PCM. Not thread-safe: one caller. Constructors throw when FFmpeg is missing or rejects
-/// the config.
-/// </summary>
 internal sealed unsafe partial class FfmpegEncoder : IDisposable
 {
-    // Resampled samples not yet encoded or taken: a few frames.
     private const int QueueSamples = 4096;
 
-    // Samples per encoder frame; 0 for raw PCM.
     private readonly int _frameSamples;
     private short* _queue;
     private int _queued;
@@ -287,8 +257,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
     private byte* _frame;
     private void* _resampler;
 
-    /// <param name="options">Encoder options for avcodec_open2.</param>
-    /// <param name="frameSamples">Samples per frame the opened encoder must take (checked).</param>
     public FfmpegEncoder(string codec, IEnumerable<KeyValuePair<string, string>> options, int rate, int frameSamples)
     {
         _frameSamples = frameSamples;
@@ -310,7 +278,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
             *(int*)(_context + FfmpegDecoder.ContextTimeBase + sizeof(int)) = rate;
             *(int*)(_context + FfmpegDecoder.ContextSampleRate) = rate;
             *(int*)(_context + FfmpegDecoder.ContextSampleFormat) = FfmpegDecoder.SampleFormatS16;
-            // The context's layout starts unspecified: nothing to uninit.
             FfmpegDecoder.av_channel_layout_default(_context + FfmpegDecoder.ContextChannelLayout, 1);
             foreach ((string key, string value) in options)
             {
@@ -349,7 +316,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
         }
     }
 
-    /// <summary>Raw mono s16le PCM at <paramref name="pcmRate"/>: only resampled.</summary>
     public FfmpegEncoder(int pcmRate)
     {
         _queue = (short*)NativeMemory.AllocZeroed(QueueSamples * sizeof(short));
@@ -360,7 +326,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
         }
     }
 
-    /// <summary>Resamples and queues mono 48 kHz samples for <see cref="Next"/>; false when the resampler failed.</summary>
     public bool Push(ReadOnlySpan<float> pcm)
     {
         fixed (float* input = pcm)
@@ -377,10 +342,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
         }
     }
 
-    /// <summary>
-    /// One encoded packet into <paramref name="output"/> (raw PCM: the queued samples as s16le, as many as fit). Returns its
-    /// length, 0 when no whole frame is queued, or -1 on an encoder error.
-    /// </summary>
     public int Next(Span<byte> output)
     {
         if (_context is null)
@@ -412,7 +373,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
             {
                 return 0;
             }
-            // data[0] is the frame's first field.
             if (av_frame_make_writable(_frame) < 0)
             {
                 return -1;
@@ -456,7 +416,6 @@ internal sealed unsafe partial class FfmpegEncoder : IDisposable
     private bool CreateResampler(int rate)
     {
         byte* mono = stackalloc byte[FfmpegDecoder.ChannelLayoutSize];
-        // Default native-order layout: nothing to uninit.
         FfmpegDecoder.av_channel_layout_default(mono, 1);
         void* resampler = null;
         if (FfmpegDecoder.swr_alloc_set_opts2(&resampler, mono, FfmpegDecoder.SampleFormatS16, rate, mono, FfmpegDecoder.SampleFormatFloat, FfmpegDecoder.OutputRate, 0, null) < 0)

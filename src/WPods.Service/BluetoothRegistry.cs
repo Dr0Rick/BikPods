@@ -4,7 +4,6 @@ using Microsoft.Win32;
 
 namespace WPods.Service;
 
-/// <summary>What Windows keeps in the registry for a paired device: its cached SDP records and per-radio service state.</summary>
 internal static class BluetoothRegistry
 {
     private const string Devices = @"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices";
@@ -14,10 +13,6 @@ internal static class BluetoothRegistry
     private const ushort RfcommUuid = 0x0003;
     private const ushort AapPsm = 0x1001;
 
-    /// <summary>
-    /// Whether Windows has the device's Hands-Free service enabled on <paramref name="radio"/>, however it was set (WPods
-    /// or Windows' own settings); null when unknown.
-    /// </summary>
     public static bool? HandsFreeEnabled(ulong radio, ulong device)
     {
         try
@@ -49,10 +44,6 @@ internal static class BluetoothRegistry
         }
     }
 
-    /// <summary>
-    /// From Windows' cached SDP records of the device: whether it offers AAP (L2CAP PSM 0x1001) and the RFCOMM channel of
-    /// its Hands-Free service (0 = none).
-    /// </summary>
     public static (bool Aap, byte HandsFreeChannel) ReadServices(ulong device)
     {
         bool aap = false;
@@ -79,8 +70,6 @@ internal static class BluetoothRegistry
         return (aap, channel);
     }
 
-    // One SDP record: a sequence of attribute id (uint16) and value pairs. 0x0001 = service class ids, 0x0004 = protocol
-    // descriptors (sequences of a protocol UUID and its parameter: L2CAP PSM, RFCOMM channel).
     private static void ReadRecord(ReadOnlySpan<byte> record, ref bool aap, ref byte channel)
     {
         if (!TryElement(ref record, out byte type, out ReadOnlySpan<byte> attributes) || type != 6)
@@ -133,8 +122,6 @@ internal static class BluetoothRegistry
         }
     }
 
-    // One SDP data element: header byte (type << 3 | size index), then the size (index 5..7: 1, 2 or 4 bytes, big-endian)
-    // and the content.
     private static bool TryElement(ref ReadOnlySpan<byte> data, out byte type, out ReadOnlySpan<byte> content)
     {
         type = 0;

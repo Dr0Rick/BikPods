@@ -1,7 +1,3 @@
-// Jitter buffer for the WPods mic, shared by the service's virtual USB mic and the mixer's direct source. The AirPods
-// send 30 ms of audio per packet, unevenly; every block pushed carries its position on the AirPods' clock. Playout runs
-// a measured delay behind that clock (covering the latest arrival of the last 10 s), holds it by playing up to 0.5 %
-// faster or slower, and conceals only audio that has not arrived when it is due.
 #include <windows.h>
 
 #include <algorithm>
@@ -16,35 +12,28 @@
 #include "wpods_native.h"
 
 namespace {
-
 constexpr int Rate = 48000;
-constexpr int RingSize = 1 << 15; // ~680 ms
+constexpr int RingSize = 1 << 15;
 constexpr int64_t RingMask = RingSize - 1;
-// Arrivals the delay is sized from: one late burst keeps the delay up this long, then it eases back.
 constexpr double WindowSeconds = 10.0;
 constexpr double MarginSeconds = 0.002;
 constexpr double MaxDelaySeconds = 0.3;
-// The first seconds of a stream use at least the last stream's spread, at most StartSpreadSeconds (also the first
-// stream's), until the window has seen enough arrivals.
 constexpr double WarmUpSeconds = 2.0;
 constexpr double StartSpreadSeconds = 0.04;
-// The playhead this far from where it should be jumps there instead of being steered.
 constexpr double ResyncSeconds = 0.15;
-// Steering corrects an error over about this long, never changing the rate by more than MaxRateChange.
 constexpr double SteerSeconds = 2.0;
 constexpr double MaxRateChange = 0.005;
-// An arrival this far off the clock seen so far starts a new stream (the AirPods restarted their clock).
 constexpr double ClockJumpSeconds = 1.0;
-constexpr int ShortGap = Rate * 40 / 1000; // a longer gap is the AirPods' silence, not a dropout
-constexpr int Fade = 96; // 2 ms
-constexpr int HistoryLength = 1440; // 30 ms
-constexpr int PitchWindow = 480; // 10 ms
-constexpr int MinPeriod = Rate / 400; // 400 Hz
-constexpr int MaxPeriod = Rate / 66; // 66 Hz
+constexpr int ShortGap = Rate * 40 / 1000;
+constexpr int Fade = 96;
+constexpr int HistoryLength = 1440;
+constexpr int PitchWindow = 480;
+constexpr int MinPeriod = Rate / 400;
+constexpr int MaxPeriod = Rate / 66;
 constexpr double VoicedCorrelation = 0.5;
 constexpr int ConcealHold = Rate * 30 / 1000;
 constexpr int ConcealDecay = Rate * 30 / 1000;
-constexpr float SilentRms = 33.0f; // -60 dBFS
+constexpr float SilentRms = 33.0f;
 constexpr int Past = PitchWindow + MaxPeriod + Fade;
 constexpr int MinuteSamples = Rate * 60;
 
@@ -70,7 +59,6 @@ float conceal_gain(int concealed)
     return concealed < ConcealHold ? 1.0f : std::max(0.0f, 1.0f - ((concealed - ConcealHold) / static_cast<float>(ConcealDecay)));
 }
 
-// Smallest or largest value of the last WindowSeconds, in O(1) amortized per value.
 template <bool Largest>
 class WindowExtreme {
 public:
@@ -108,7 +96,6 @@ public:
     {
         AcquireSRWLockExclusive(&m_lock);
         double const now = now_seconds();
-        // When the block's first sample was sent, on this PC's clock, plus a constant: only differences matter.
         double const offset = now - (static_cast<double>(pos) / Rate);
         if (m_anchored && std::abs(offset - m_earliest.value()) > ClockJumpSeconds) {
             m_earliest.clear();
@@ -116,7 +103,6 @@ public:
             m_anchored = false;
         }
         if (!m_anchored) {
-            // Until the next pull's resync the playhead sits at this block, so the block is kept.
             m_anchored = true;
             m_anchoredAt = now;
             m_resync = true;
@@ -146,13 +132,10 @@ public:
         double step = 1.0;
         if (m_anchored) {
             double const now = now_seconds();
-            // The spread, the samples one pull takes (all of them must have arrived) and a margin.
             m_spread = spread(now);
             m_delay = std::min(m_spread + (count / static_cast<double>(Rate)) + MarginSeconds, MaxDelaySeconds);
-            // Where the playhead should be: each sample plays its delay after the earliest arrivals' clock.
             double const wanted = (now - m_earliest.value() - m_delay) * Rate;
             double const error = wanted - m_play;
-            // A new clock always jumps: pulls before its first audio moved the playhead by an arbitrary amount.
             if (m_resync || std::abs(error) > ResyncSeconds * Rate) {
                 m_play = wanted;
                 m_resync = false;
@@ -217,8 +200,6 @@ private:
         m_minuteLate = 0;
     }
 
-    // Between the earliest and the latest arrivals of the window (the link's unevenness); never under the starting
-    // spread while warming up.
     double spread(double now) const
     {
         double const spread = m_latest.value() - m_earliest.value();
@@ -238,8 +219,6 @@ private:
 
     bool has(int64_t p) const { return p >= 0 && m_slot[p & RingMask] == p; }
 
-    // The sample at the playhead (cubic over its four neighbours, the edge sample standing in for one not received),
-    // crossfaded out of the concealment after a gap; concealment while it has not arrived.
     float next()
     {
         int64_t const i = static_cast<int64_t>(std::floor(m_play));
@@ -266,7 +245,6 @@ private:
                 float const w = ++m_blend / (Fade + 1.0f);
                 v = (conceal() * (1 - w)) + (v * w);
             }
-            // The cubic overshoots next to full-scale peaks; the virtual mic converts to int16.
             return remember(std::clamp(v, -32768.0f, 32767.0f));
         }
         if (!m_concealing) {
@@ -286,14 +264,11 @@ private:
         return v;
     }
 
-    // Loops the last pitch period sent (best normalised autocorrelation over 10 ms), or 15 ms when the sound is not
-    // voiced; none for silence. The loop's end is crossfaded into the samples before its start, so it wraps seamlessly.
     void begin_conceal()
     {
         m_concealed = 0;
         m_periodPos = 0;
         m_periodLength = 0;
-        // Oldest first: the last PitchWindow + MaxPeriod + Fade samples sent.
         float* const past = m_pitchScratch;
         int const first = m_historyPos - Past + HistoryLength;
         for (int k = 0; k < Past; ++k) {
@@ -356,27 +331,24 @@ private:
     SRWLOCK m_lock = SRWLOCK_INIT;
     wpn_jitter_log_cb const m_log;
     void* const m_ctx;
-    Lines* m_lines = nullptr; // the running pull's log lines
+    Lines* m_lines = nullptr;
 
-    // Samples by position on the AirPods' clock; a slot holds the position it was written for (-1: none).
     int16_t m_ring[RingSize] = {};
     int64_t m_slot[RingSize] = {};
-    // Arrival clock offsets of the window: the earliest set the clock, the spread to the latest sets the delay.
     WindowExtreme<false> m_earliest;
     WindowExtreme<true> m_latest;
     bool m_anchored = false;
-    bool m_resync = false; // anchored since the last pull
+    bool m_resync = false;
     double m_anchoredAt = 0;
     double m_startSpread = StartSpreadSeconds;
-    double m_spread = StartSpreadSeconds; // the latest pull's, kept for the next stream's warm-up
+    double m_spread = StartSpreadSeconds;
     double m_delay = 0;
-    double m_play = 0; // playhead, in positions on the AirPods' clock
+    double m_play = 0;
     int64_t m_received = 0;
     int64_t m_sent = 0;
     int64_t m_missing = 0;
     int64_t m_dropouts = 0;
     int64_t m_late = 0;
-    // Concealing since the playhead found nothing (or the stream start); m_gap counts up to ShortGap.
     bool m_concealing = true;
     int m_gap = ShortGap;
     int m_blend = Fade;
@@ -393,7 +365,7 @@ private:
     int64_t m_minuteLate = 0;
 };
 
-} // namespace
+}
 
 void* __stdcall wpn_jitter_create(wpn_jitter_log_cb log, void* ctx)
 {

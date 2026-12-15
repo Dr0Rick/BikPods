@@ -1,5 +1,3 @@
-/* Shown instead of every AirPods page after a first install, since usbip-win2 works only after a Windows restart.
-   "Restart now" asks for confirmation first because open work would be lost. */
 import { setHidden } from '../dom';
 import { post } from '../host';
 import { Icon } from '../icons';

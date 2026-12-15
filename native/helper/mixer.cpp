@@ -1,7 +1,3 @@
-// Mixer: plays picked endpoints (loopback for render endpoints) live in the attached pair's A2DP endpoint, or its
-// Hands-Free one while Hands-Free is active, on one real-time engine thread that exists only while there is something
-// to play. g_lock is never held across COM, a wait or the event callback.
-// Also a loopback capture of what Windows plays to the pair, as mono 48 kHz, pulled by the caller's own thread.
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <mmreg.h>
@@ -33,19 +29,18 @@
 #include "wpods_native.h"
 
 namespace {
-
 constexpr int32_t kDevicesChanged = 0;
 constexpr int32_t kSourceGone = 1;
 constexpr int32_t kLogLine = 2;
 
-constexpr double kMarginSeconds = 0.002; // FIFO low point kept this far above empty (unseen scheduling jitter)
-constexpr double kWindowSeconds = 0.25;  // low point observation window = control loop update interval
-constexpr double kKp = 0.2;              // 1/s: a fill error decays with a ~5 s time constant
-constexpr double kKi = kKp * kKp / 4;    // 1/s^2: critically damped drift integrator
-constexpr double kMaxAdjust = 0.005;     // ratio stays within +-0.5% of nominal (< 9 cents)
-constexpr double kRampSeconds = 0.01;    // a full-scale gain change takes 10 ms
-constexpr float kClipKnee = 0.891f;      // -1 dBFS: the limiter is transparent below it
-constexpr size_t kMaxSources = MAXIMUM_WAIT_OBJECTS - 2; // wait handles left after the wake and render events
+constexpr double kMarginSeconds = 0.002;
+constexpr double kWindowSeconds = 0.25;
+constexpr double kKp = 0.2;
+constexpr double kKi = kKp * kKp / 4;
+constexpr double kMaxAdjust = 0.005;
+constexpr double kRampSeconds = 0.01;
+constexpr float kClipKnee = 0.891f;
+constexpr size_t kMaxSources = MAXIMUM_WAIT_OBJECTS - 2;
 
 struct SourceEntry {
     SourceEntry(wchar_t const* sourceId, float sourceGain) : id(sourceId), gain(sourceGain) {}
@@ -64,24 +59,23 @@ private:
     SRWLOCK& m_lock;
 };
 
-SRWLOCK g_apiLock = SRWLOCK_INIT;      // serializes wpn_mixer_init / wpn_mixer_shutdown
-SRWLOCK g_callbackLock = SRWLOCK_INIT; // shared while the event callback runs, exclusive to change it
+SRWLOCK g_apiLock = SRWLOCK_INIT;
+SRWLOCK g_callbackLock = SRWLOCK_INIT;
 wpn_mixer_event_cb g_callback;
 void* g_context;
-IMMDeviceEnumerator* g_notifier; // holds the registered notification client; raw: no static destructor releasing COM
+IMMDeviceEnumerator* g_notifier;
 
-SRWLOCK g_lock = SRWLOCK_INIT; // guards the fields below; never held across COM, a wait or the event callback
+SRWLOCK g_lock = SRWLOCK_INIT;
 bool g_initialized;
 uint64_t g_target;
 std::vector<std::shared_ptr<SourceEntry>> g_sources;
-bool g_reconfigure; // target, sources or endpoints changed since the engine last looked
-HANDLE g_wake;      // auto-reset: wakes the engine thread; lives from init to shutdown
-HANDLE g_thread;    // newest engine thread
-bool g_running;     // the engine thread reads g_reconfigure again before it exits
+bool g_reconfigure;
+HANDLE g_wake;
+HANDLE g_thread;
+bool g_running;
 
 DWORD WINAPI engine_main(void* previous);
 
-// Under g_lock: flags a change for the engine and wakes it, or starts it when there may be something to play.
 void kick_locked()
 {
     g_reconfigure = true;
@@ -95,7 +89,6 @@ void kick_locked()
     if (g_target == 0 || g_sources.empty()) {
         return;
     }
-    // The new thread waits for and closes the previous handle (that thread is exiting or gone).
     if (HANDLE const thread = CreateThread(nullptr, 0, engine_main, g_thread, 0, nullptr)) {
         g_thread = thread;
         g_running = true;
@@ -115,7 +108,6 @@ void set_callback(wpn_mixer_event_cb callback, void* context)
     ReleaseSRWLockExclusive(&g_callbackLock);
 }
 
-// Never called with g_lock held.
 void notify(int32_t kind, wchar_t const* id)
 {
     AcquireSRWLockShared(&g_callbackLock);
@@ -125,8 +117,6 @@ void notify(int32_t kind, wchar_t const* id)
     ReleaseSRWLockShared(&g_callbackLock);
 }
 
-// The direct source's jitter buffer: created once by the engine thread and never freed (so wpn_mixer_push_mic needs
-// no lifetime lock), fed while g_micDirect is set (a direct source is open).
 std::atomic<void*> g_micJitter;
 std::atomic<bool> g_micDirect;
 
@@ -148,7 +138,6 @@ void* mic_jitter()
     return jitter;
 }
 
-// Static instance, no reference counting. Callbacks only flag work for the engine thread and never block.
 class NotificationClient final : public IMMNotificationClient {
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override
@@ -214,12 +203,11 @@ using MixFormat = std::unique_ptr<WAVEFORMATEX, CoTaskMemFreer>;
 struct Format {
     uint32_t channels = 0;
     uint32_t rate = 0;
-    uint32_t mask = 0; // SPEAKER_* positions, 0 = unknown
+    uint32_t mask = 0;
     uint32_t bits = 0;
     bool isFloat = false;
 };
 
-// Float32, or 16/32-bit integer PCM (24 bits in a 32-bit container reads as 32); false for anything else.
 bool parse_format(WAVEFORMATEX const* format, Format& out)
 {
     bool isFloat = format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
@@ -251,8 +239,6 @@ float read_sample(BYTE const* data, size_t index, Format const& format)
     return static_cast<float>(reinterpret_cast<int32_t const*>(data)[index] * (1.0 / 2147483648.0));
 }
 
-// Weights (outChannels rows x format.channels columns): mono feeds the front pair; anything else folds by speaker
-// position (front 1, center and surround 0.707, LFE dropped).
 std::vector<float> mix_matrix(Format const& format, uint32_t outChannels)
 {
     uint32_t const in = format.channels;
@@ -281,7 +267,7 @@ std::vector<float> mix_matrix(Format const& format, uint32_t outChannels)
     std::vector<float> right(in, 0.0f);
     uint32_t mask = format.mask;
     for (uint32_t c = 0; c < in; ++c) {
-        uint32_t const speaker = mask & (~mask + 1); // lowest remaining position; 0 = unknown
+        uint32_t const speaker = mask & (~mask + 1);
         mask &= mask - 1;
         if (speaker == 0) {
             (c % 2 ? right : left)[c] = c < 2 ? 1 : side;
@@ -328,7 +314,6 @@ winrt::handle make_event()
     return event;
 }
 
-// A fresh client per attempt: one whose Initialize failed may not take another.
 winrt::com_ptr<IAudioClient> activate(IMMDevice* device)
 {
     winrt::com_ptr<IAudioClient> client;
@@ -343,8 +328,6 @@ MixFormat mix_format(IAudioClient* client)
     return MixFormat(format);
 }
 
-// IAudioClient3 shared stream at the engine's minimum period for this format; returns that period in frames, or 0
-// when IAudioClient3 is missing or refuses (e.g. another stream holds the engine at a different period).
 uint32_t init_low_latency(winrt::com_ptr<IAudioClient> const& client, DWORD flags, WAVEFORMATEX const* format)
 {
     auto const client3 = client.try_as<IAudioClient3>();
@@ -360,7 +343,6 @@ uint32_t init_low_latency(winrt::com_ptr<IAudioClient> const& client, DWORD flag
     return minPeriod;
 }
 
-// Legacy shared stream with the smallest buffer the engine allows; period = the engine period in this format's frames.
 HRESULT init_legacy(IAudioClient* client, DWORD flags, WAVEFORMATEX const* format, uint32_t& period)
 {
     HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, format, nullptr);
@@ -384,7 +366,6 @@ bool container_of(IPropertyStore* properties, GUID& containerId)
     return found;
 }
 
-// The endpoint's KS filter (its device interface path, lowercase), or empty when it has none (not present).
 std::wstring filter_of(IMMDevice* endpoint)
 {
     winrt::com_ptr<IDeviceTopology> topology;
@@ -400,8 +381,6 @@ std::wstring filter_of(IMMDevice* endpoint)
     return filter;
 }
 
-// The paired device's ACTIVE endpoint of this flow whose KS filter is Hands-Free (BTHHFENUM) or A2DP (BTHENUM), or
-// null.
 winrt::com_ptr<IMMDevice> find_pair_endpoint(IMMDeviceEnumerator* enumerator, uint64_t address, EDataFlow flow, bool handsFree)
 {
     GUID containerId;
@@ -421,7 +400,6 @@ winrt::com_ptr<IMMDevice> find_pair_endpoint(IMMDeviceEnumerator* enumerator, ui
             continue;
         }
         std::wstring const filter = filter_of(endpoint.get());
-        // "bthenum" is no substring of "bthhfenum".
         if (filter.find(handsFree ? L"\\\\?\\bthhfenum" : L"\\\\?\\bthenum") != std::wstring::npos) {
             return endpoint;
         }
@@ -430,7 +408,6 @@ winrt::com_ptr<IMMDevice> find_pair_endpoint(IMMDeviceEnumerator* enumerator, ui
 }
 
 constexpr wchar_t kOwnMicHardwareId[] = L"USB\\VID_1209&PID_0001";
-// DEVPKEY_Device_LastKnownParent (DEVPROP_TYPE_STRING), missing from the SDK's devpkey.h.
 constexpr DEVPROPKEY kLastKnownParent{ { 0x83da6326, 0x97a6, 0x4088, { 0x94, 0x53, 0xa1, 0x92, 0x3f, 0x57, 0x3b, 0x29 } }, 10 };
 
 bool string_property(DEVINST node, DEVPROPKEY const& key, wchar_t (&buffer)[MAX_DEVICE_ID_LEN])
@@ -448,7 +425,7 @@ bool has_hardware_id(DEVINST node, wchar_t const* hardwareId)
     if (CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_HardwareIds, &type, nullptr, &size, 0) != CR_BUFFER_SMALL) {
         return false;
     }
-    std::vector<wchar_t> ids(size / sizeof(wchar_t) + 2, L'\0'); // zero tail: always double-terminated
+    std::vector<wchar_t> ids(size / sizeof(wchar_t) + 2, L'\0');
     if (CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_HardwareIds, &type, reinterpret_cast<BYTE*>(ids.data()), &size, 0) !=
             CR_SUCCESS ||
         type != DEVPROP_TYPE_STRING_LIST) {
@@ -462,9 +439,6 @@ bool has_hardware_id(DEVINST node, wchar_t const* hardwareId)
     return false;
 }
 
-// True when the endpoint is the WPods virtual mic's: its KS filter is on the mic's USB device, known as soon as
-// Windows lists a new endpoint; else (not present) its devnode (SWD\MMDEVAPI\<endpoint ID>) has the mic's devnode
-// among its ancestors, a non-present devnode having only a LastKnownParent.
 bool is_own_mic(IMMDevice* endpoint, wchar_t const* endpointId)
 {
     std::wstring const filter = filter_of(endpoint);
@@ -497,15 +471,12 @@ std::wstring endpoint_id(IMMDevice* device)
     return id;
 }
 
-// Shared by the watch and its COM sinks, which may outlive it by a callback in flight.
 struct WatchState {
-    winrt::handle wake; // a duplicate of g_wake, so a late callback never signals a closed handle
+    winrt::handle wake;
     std::atomic<int> active{ 0 };
-    std::atomic<bool> rescan{ false }; // a session was created: the engine registers for it
+    std::atomic<bool> rescan{ false };
 };
 
-// One watched session. Its state starts unknown; the first state read by the engine counts only if no event came
-// first, and once closed (unregistered) later events are ignored, so the count cannot latch.
 class SessionEvents : public winrt::implements<SessionEvents, IAudioSessionEvents> {
 public:
     explicit SessionEvents(std::shared_ptr<WatchState> state) : m_state(std::move(state)) {}
@@ -550,7 +521,6 @@ private:
         count(previous, state);
     }
 
-    // Wakes the engine when the number of active sessions goes from 0 to 1 or from 1 to 0.
     void count(int previous, int state)
     {
         bool const was = previous == AudioSessionStateActive;
@@ -572,7 +542,6 @@ class SessionCreated : public winrt::implements<SessionCreated, IAudioSessionNot
 public:
     explicit SessionCreated(std::shared_ptr<WatchState> state) : m_state(std::move(state)) {}
 
-    // Registering here is not allowed: the engine thread does it.
     HRESULT STDMETHODCALLTYPE OnSessionCreated(IAudioSessionControl*) override
     {
         m_state->rescan = true;
@@ -584,8 +553,6 @@ private:
     std::shared_ptr<WatchState> const m_state;
 };
 
-// Hands-Free active = at least one AudioSessionStateActive session on the pair's Hands-Free capture endpoint (any
-// process, the mixer's own capture included; render sessions never count). Engine thread only.
 class SessionWatch {
 public:
     SessionWatch() = default;
@@ -596,7 +563,6 @@ public:
     std::wstring const& id() const { return m_id; }
     bool active() const { return m_state && m_state->active > 0; }
 
-    // Throws on failure (the caller disarms).
     void arm(IMMDevice* device, std::wstring id)
     {
         m_state = std::make_shared<WatchState>();
@@ -606,11 +572,10 @@ public:
         winrt::check_hresult(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, m_manager.put_void()));
         m_created = winrt::make_self<SessionCreated>(m_state);
         winrt::check_hresult(m_manager->RegisterSessionNotification(m_created.get()));
-        scan(); // the first GetSessionEnumerator also starts the session notifications
+        scan();
         m_id = std::move(id);
     }
 
-    // Throws on failure (the caller disarms).
     void rescan_if_needed()
     {
         if (m_state && m_state->rescan.exchange(false)) {
@@ -641,7 +606,6 @@ private:
         winrt::com_ptr<SessionEvents> events;
     };
 
-    // Registers for sessions not yet watched; unregisters those that are gone.
     void scan()
     {
         winrt::com_ptr<IAudioSessionEnumerator> sessions;
@@ -685,7 +649,7 @@ private:
         m_sessions = std::move(current);
     }
 
-    std::wstring m_id; // the watched endpoint; empty = none
+    std::wstring m_id;
     std::shared_ptr<WatchState> m_state;
     winrt::com_ptr<IAudioSessionManager2> m_manager;
     winrt::com_ptr<SessionCreated> m_created;
@@ -696,14 +660,13 @@ struct Output {
     winrt::com_ptr<IAudioClient> client;
     winrt::com_ptr<IAudioRenderClient> render;
     winrt::handle event;
-    std::vector<BYTE> format; // the stream's WAVEFORMATEX(+extension) = the endpoint mix format
+    std::vector<BYTE> format;
     Format layout;
-    uint32_t period = 0;   // engine period, frames
-    uint32_t fill = 0;     // frames kept queued: one period
-    bool rendered = false; // a pass succeeded since it opened
+    uint32_t period = 0;
+    uint32_t fill = 0;
+    bool rendered = false;
 };
 
-// One open source stream with its FIFO (output channel layout, source rate) and interpolator. Engine thread only.
 class Source {
 public:
     explicit Source(std::shared_ptr<SourceEntry> sourceEntry) : entry(std::move(sourceEntry)) {}
@@ -720,9 +683,8 @@ public:
     winrt::com_ptr<IAudioClient> client;
     winrt::com_ptr<IAudioCaptureClient> capture;
     winrt::handle event;
-    bool delivered = false; // a packet arrived since it opened
+    bool delivered = false;
 
-    // format: the capture stream's; capturePeriod: frames per capture packet; bufferFrames: the capture buffer.
     void configure(Format const& format, uint32_t capturePeriod, uint32_t bufferFrames, Output const& output)
     {
         m_format = format;
@@ -731,7 +693,6 @@ public:
         retarget(output);
     }
 
-    // The direct source: mono 48 kHz float from the jitter buffer (int16 scale, normalized on the way in).
     void configure_direct(void* jitter, Output const& output)
     {
         m_jitter = jitter;
@@ -741,8 +702,6 @@ public:
 
     bool pulls() const { return m_jitter != nullptr; }
 
-    // (Re)builds everything that depends on the output (an output switch keeps the capture stream): channel map,
-    // rate ratio, prime levels; the FIFO starts empty, primes again and fades in, and drift is learned anew.
     void retarget(Output const& output)
     {
         m_channels = output.layout.channels;
@@ -752,8 +711,6 @@ public:
         m_nominal = m_rate / output.layout.rate;
         m_step = m_nominal;
         m_integral = 0;
-        // Capture adds a packet at a time and render takes up to a period at a time, so the fill swings by about
-        // both periods; play from margin above that and let the control loop find the real low point.
         double const burst = m_capturePeriod + output.period * m_nominal;
         m_margin = kMarginSeconds * m_rate;
         m_prime = static_cast<uint64_t>(std::ceil(burst + m_margin));
@@ -770,15 +727,12 @@ public:
         m_playing = false;
         m_gain = 0;
         if (m_jitter) {
-            // Filled on demand (pull), so it plays at once and never under- or overflows; no control loop, as the
-            // jitter buffer absorbs arrival jitter and drift.
             m_playing = true;
             m_pulled.assign(static_cast<size_t>(std::ceil(output.fill * m_nominal)) + 8, 0.0f);
         }
         start_window();
     }
 
-    // Moves every waiting capture packet into the FIFO.
     HRESULT drain()
     {
         if (m_jitter) {
@@ -806,7 +760,6 @@ public:
         }
     }
 
-    // Adds `frames` output frames of this source into out (scratch: frames x channels floats).
     void add(float* out, uint32_t frames, float* scratch)
     {
         if (m_jitter) {
@@ -816,7 +769,6 @@ public:
         bool underrun = false;
         if (m_playing) {
             for (; produced < frames; ++produced) {
-                // Written this way round: at 3+ source frames per output frame the position can pass the head.
                 if (m_pos + 3 > m_head) {
                     underrun = true;
                     break;
@@ -840,7 +792,6 @@ public:
             }
             m_tail = std::min(m_pos, m_head) - 1;
             if (underrun) {
-                // Silence for this source only until primed again; it then fades in from 0.
                 m_playing = false;
                 m_windowClean = false;
             } else {
@@ -861,7 +812,6 @@ public:
         m_windowFrames += frames;
         if (m_windowFrames >= m_windowLength) {
             if (m_windowClean && !m_jitter) {
-                // PI on the window's low point: above the margin = too much latency, so read slightly faster.
                 double const error = (m_low - m_margin) / m_rate;
                 m_integral = std::clamp(m_integral + kKi * kWindowSeconds * error, -kMaxAdjust, kMaxAdjust);
                 m_step = m_nominal * (1 + std::clamp(kKp * error + m_integral, -kMaxAdjust, kMaxAdjust));
@@ -880,8 +830,6 @@ private:
         m_windowClean = m_playing;
     }
 
-    // Direct source: pulls from the jitter buffer exactly the frames the interpolator reads for `frames` output frames
-    // (up to its position after them + 2 ahead, plus 1 of rounding slack), so the FIFO adds ~4 samples of delay.
     void pull(uint32_t frames)
     {
         double const end = static_cast<double>(m_pos) + m_frac + frames * m_step;
@@ -897,7 +845,6 @@ private:
         push(reinterpret_cast<BYTE const*>(m_pulled.data()), count, false);
     }
 
-    // Plays from m_prime frames before the newest one; anything older is dropped.
     void restart()
     {
         m_pos = m_head - m_prime;
@@ -936,26 +883,26 @@ private:
         }
         m_head += frames;
         if (!m_playing ? m_head - m_tail > m_prime : m_head - m_pos > m_overflow) {
-            restart(); // primed, or overflowed (e.g. after a stall)
+            restart();
         }
     }
 
-    Format m_format; // capture stream
+    Format m_format;
     uint32_t m_capturePeriod = 0;
     uint32_t m_bufferFrames = 0;
-    uint32_t m_channels = 0; // output channels = FIFO frame width
-    bool m_direct = false;   // float32 with the output's channel count: copied as is
+    uint32_t m_channels = 0;
+    bool m_direct = false;
     std::vector<float> m_matrix;
     std::vector<float> m_ring;
     uint64_t m_mask = 0;
-    uint64_t m_head = 0; // next frame written
-    uint64_t m_tail = 0; // oldest frame kept (m_pos - 1 while playing)
-    uint64_t m_pos = 1;  // interpolator: frame index + fraction
+    uint64_t m_head = 0;
+    uint64_t m_tail = 0;
+    uint64_t m_pos = 1;
     double m_frac = 0;
     bool m_playing = false;
     double m_rate = 0;
-    double m_nominal = 1; // source rate / output rate
-    double m_step = 1;    // source frames per output frame
+    double m_nominal = 1;
+    double m_step = 1;
     double m_integral = 0;
     double m_margin = 0;
     uint64_t m_prime = 0;
@@ -966,8 +913,8 @@ private:
     bool m_windowClean = false;
     float m_gain = 0;
     float m_rampStep = 0;
-    void* m_jitter = nullptr;    // direct source: the mic jitter buffer
-    std::vector<float> m_pulled; // direct source: one pass's pull
+    void* m_jitter = nullptr;
+    std::vector<float> m_pulled;
 };
 
 class Engine {
@@ -988,7 +935,7 @@ public:
                 m_dirty = false;
                 reconcile(external);
                 if (!active()) {
-                    continue; // everything closed: exits unless something changed meanwhile
+                    continue;
                 }
             }
             if (WaitForMultipleObjects(static_cast<DWORD>(m_handles.size()), m_handles.data(), FALSE, INFINITE) == WAIT_FAILED) {
@@ -1016,12 +963,10 @@ private:
         try {
             reconcile_streams(external);
         } catch (...) {
-            close_all(); // e.g. no device enumerator; the next change retries
+            close_all();
         }
     }
 
-    // After a wake: registers for new Hands-Free sessions, and has the output switched when Hands-Free started or
-    // ended. A failing watch counts as not active until the next endpoint change arms it again.
     void watch_changes()
     {
         try {
@@ -1034,7 +979,6 @@ private:
         }
     }
 
-    // Watches the target's Hands-Free capture endpoint (re-armed when it appears, disappears or changes).
     void arm_watch(uint64_t target)
     {
         try {
@@ -1052,7 +996,6 @@ private:
         }
     }
 
-    // Opens the wanted output kind, else the other one; false when neither is there or opens.
     bool open_output_for(uint64_t target, bool handsFree)
     {
         for (bool const kind : { handsFree, !handsFree }) {
@@ -1062,14 +1005,11 @@ private:
                     return true;
                 }
             } catch (...) {
-                // Try the other kind.
             }
         }
         return false;
     }
 
-    // Brings the streams in line with the configuration. Parked = failed without ever working; retried only after
-    // the next external change, so a broken endpoint cannot make the engine spin.
     void reconcile_streams(bool external)
     {
         if (external) {
@@ -1094,8 +1034,6 @@ private:
             m_enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         }
         if (external) {
-            // A direct source has no stream to report its endpoint leaving: closed (still set) when it is no longer
-            // ACTIVE, reopened below when it is again.
             std::erase_if(m_sources, [this](std::unique_ptr<Source> const& source) {
                 winrt::com_ptr<IMMDevice> device;
                 DWORD state = 0;
@@ -1108,12 +1046,10 @@ private:
         bool const handsFree = m_watch.active();
         m_wantHandsFree = handsFree;
         if (m_output.client && m_outputHandsFree != handsFree) {
-            // Switch only when the wanted endpoint is there; else stay on the current one. Sources stay open.
             winrt::com_ptr<IMMDevice> device;
             try {
                 device = find_pair_endpoint(m_enumerator.get(), target, eRender, handsFree);
             } catch (...) {
-                // Not switched.
             }
             if (device) {
                 m_output = {};
@@ -1121,7 +1057,6 @@ private:
                 try {
                     open_output(device.get(), handsFree);
                 } catch (...) {
-                    // Reopened below.
                 }
             }
         }
@@ -1157,7 +1092,7 @@ private:
                 try {
                     m_sources.push_back(open_source(entry, device));
                 } catch (...) {
-                    m_parked.push_back(entry); // closed but still set
+                    m_parked.push_back(entry);
                 }
             }
         }
@@ -1173,8 +1108,6 @@ private:
         }
     }
 
-    // Sources whose endpoint Windows no longer knows: dropped from the configuration (if still the same entry) and
-    // reported, outside g_lock.
     static void drop_gone(std::vector<std::shared_ptr<SourceEntry>> const& gone)
     {
         std::vector<std::shared_ptr<SourceEntry>> dropped;
@@ -1193,7 +1126,6 @@ private:
         }
     }
 
-    // Sources still open (an output switch) are retargeted to the new output.
     void open_output(IMMDevice* device, bool handsFree)
     {
         Output output;
@@ -1214,7 +1146,6 @@ private:
         output.event = make_event();
         winrt::check_hresult(output.client->SetEventHandle(output.event.get()));
         winrt::check_hresult(output.client->GetService(__uuidof(IAudioRenderClient), output.render.put_void()));
-        // One period of silence queued before the start, so the first engine pass has data.
         BYTE* data = nullptr;
         winrt::check_hresult(output.render->GetBuffer(output.fill, &data));
         winrt::check_hresult(output.render->ReleaseBuffer(output.fill, AUDCLNT_BUFFERFLAGS_SILENT));
@@ -1231,8 +1162,6 @@ private:
 
     std::unique_ptr<Source> open_source(std::shared_ptr<SourceEntry> const& entry, winrt::com_ptr<IMMDevice> const& device)
     {
-        // The WPods mic skips Windows: its PCM comes straight from the app. One direct source at a time (the app
-        // feeds one mic); another WPods mic endpoint is captured as usual.
         bool const directOpen = std::any_of(m_sources.begin(), m_sources.end(), [](auto const& source) { return source->pulls(); });
         if (!directOpen && is_own_mic(device.get(), entry->id.c_str())) {
             void* const jitter = mic_jitter();
@@ -1253,13 +1182,10 @@ private:
         Format format;
         uint32_t period = 0;
         if (supported && deviceFormat.rate == m_output.layout.rate) {
-            // Same rate: the device's own format at its minimum period; channels (if any) are mapped here.
             period = init_low_latency(source->client, flags, mix.get());
             format = deviceFormat;
         }
         if (period == 0) {
-            // Windows converts to the output format (float32, its channels and rate) at the legacy period. Not on
-            // Hands-Free: the stream outlives the switch back, so it keeps the device's own rate.
             bool converted = false;
             if (!supported || !m_outputHandsFree) {
                 source->client = activate(device.get());
@@ -1269,7 +1195,6 @@ private:
                 converted = SUCCEEDED(init_legacy(source->client.get(), flags | convert, outputFormat, period));
             }
             if (!converted) {
-                // The device's format; channels mapped here, the rate ratio folded into the interpolator.
                 if (!supported) {
                     winrt::throw_hresult(AUDCLNT_E_UNSUPPORTED_FORMAT);
                 }
@@ -1288,7 +1213,6 @@ private:
         return source;
     }
 
-    // After any wake: drains every source, then tops the render buffer up to one period.
     void process()
     {
         for (auto it = m_sources.begin(); it != m_sources.end();) {
@@ -1296,8 +1220,6 @@ private:
                 ++it;
                 continue;
             }
-            // Closed but still set (unplugged, invalidated, ...): reopened when its endpoint is ACTIVE; at once if it
-            // had worked (e.g. a format change), else after the next change.
             if (!(*it)->delivered) {
                 m_parked.push_back((*it)->entry);
             }
@@ -1346,16 +1268,14 @@ private:
     std::vector<std::unique_ptr<Source>> m_sources;
     std::vector<std::shared_ptr<SourceEntry>> m_parked;
     bool m_outputParked = false;
-    bool m_outputHandsFree = false; // the open output is the Hands-Free render endpoint
-    bool m_wantHandsFree = false;   // the watch's answer when the engine last reconciled
-    bool m_dirty = false; // a stream closed itself or Hands-Free changed: reconcile before waiting again
+    bool m_outputHandsFree = false;
+    bool m_wantHandsFree = false;
+    bool m_dirty = false;
     SessionWatch m_watch;
     std::vector<HANDLE> m_handles;
     std::vector<float> m_scratch;
 };
 
-// Takes the calling thread out of power throttling and keeps it on the performance cores (highest EfficiencyClass);
-// on CPUs whose cores are all one class there is nothing to restrict.
 void use_performance_cores()
 {
     THREAD_POWER_THROTTLING_STATE throttling{ THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED, 0 };
@@ -1422,8 +1342,6 @@ DWORD WINAPI engine_main(void* previous)
 
 constexpr uint32_t kLoopbackRate = 48000;
 
-// One loopback stream: its packets averaged to mono and, when Windows cannot convert the rate, resampled here
-// (linear). Used by one thread at a time.
 class Loopback {
 public:
     Loopback() = default;
@@ -1436,7 +1354,6 @@ public:
         }
     }
 
-    // Throws on failure.
     void open(uint64_t address)
     {
         auto const enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
@@ -1461,7 +1378,6 @@ public:
                 winrt::check_hresult(init_legacy(m_client.get(), flags, mix.get(), period));
             }
         } else {
-            // Windows converts to float32 at 48 kHz in the device's channels; else the device's format is read as is.
             WAVEFORMATEXTENSIBLE wanted{};
             wanted.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
             wanted.Format.nChannels = mix->nChannels;
@@ -1496,10 +1412,8 @@ public:
 
     uint32_t period() const { return m_period; }
 
-    // Samples written, or a negative HRESULT.
     int32_t read(float* out, uint32_t capacity, uint32_t timeoutMs)
     {
-        // The event may still be set for a packet an earlier drain took: 0 only once the timeout really ran out.
         ULONGLONG const deadline = GetTickCount64() + timeoutMs;
         while (m_next == m_pending.size()) {
             HRESULT const hr = drain();
@@ -1568,7 +1482,6 @@ private:
                 m_pending.push_back(sample);
                 continue;
             }
-            // Output points between the previous input sample (0) and this one (1).
             for (; m_frac < 1; m_frac += m_step) {
                 m_pending.push_back(m_previous + (sample - m_previous) * static_cast<float>(m_frac));
             }
@@ -1582,14 +1495,14 @@ private:
     winrt::handle m_event;
     Format m_format;
     uint32_t m_period = 0;
-    double m_step = 1; // input frames per output sample
+    double m_step = 1;
     double m_frac = 0;
     float m_previous = 0;
-    std::vector<float> m_pending; // mono 48 kHz not yet read, from m_next on
+    std::vector<float> m_pending;
     size_t m_next = 0;
 };
 
-} // namespace
+}
 
 int32_t __stdcall wpn_mixer_init(wpn_mixer_event_cb callback, void* ctx)
 {
@@ -1646,7 +1559,6 @@ void __stdcall wpn_mixer_shutdown(void)
             CloseHandle(g_wake);
             g_wake = nullptr;
         }
-        // Waits for a callback in flight on a notification thread; later ones see no callback.
         set_callback(nullptr, nullptr);
     }
     ReleaseSRWLockExclusive(&g_apiLock);
@@ -1692,7 +1604,6 @@ int32_t __stdcall wpn_mixer_enum_devices(const uint64_t* pairs, uint32_t pairCou
                     pair = match->second;
                 }
             }
-            // A pair's own output would play back into itself.
             if (pair != 0 && flow == eRender) {
                 continue;
             }
@@ -1761,7 +1672,6 @@ void __stdcall wpn_mixer_push_mic(const int16_t* pcm, uint32_t count, int64_t po
     if (!g_micDirect.load()) {
         return;
     }
-    // Set (and never cleared) before g_micDirect was first set.
     wpn_jitter_push(g_micJitter.load(), pcm, count, pos);
 }
 

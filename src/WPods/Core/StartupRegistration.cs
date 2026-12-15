@@ -2,7 +2,6 @@ using Microsoft.Win32;
 
 namespace WPods.Core;
 
-/// <summary>"Start with Windows": HKCU Run value BikPods = "&lt;exe&gt;" --startup.</summary>
 public static class StartupRegistration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

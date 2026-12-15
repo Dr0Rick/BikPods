@@ -1,5 +1,3 @@
-/* Shown instead of every AirPods page when the PC's only Bluetooth adapters aren't connected over USB (UART, SDIO;
-   error B3), which WPods can't work with. */
 import { setText } from '../dom';
 import { bindAttr, t } from '../i18n';
 import { Art, Icon } from '../icons';
@@ -38,7 +36,6 @@ export const createUnsupported = (ctx: Ctx): Page => {
 
   return {
     el,
-    // Hooked to the title section because every section reruns on a language change.
     sections: {
       title: () => {
         setText(body, t('adapter.body', { code: 'B3' }));

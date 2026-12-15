@@ -2,14 +2,10 @@ using System.ComponentModel;
 
 namespace WPods.Core;
 
-/// <summary>Enables or disables the Hands-Free (HFP, 0x111E) service of one paired device. Blocking; call off the UI thread.</summary>
 internal static unsafe class HandsFree
 {
     private static readonly Guid Service = new("0000111E-0000-1000-8000-00805F9B34FB");
 
-    /// <summary><paramref name="changing"/> runs just before Windows is asked to change the service (not when it is already in that state).</summary>
-    /// <exception cref="Win32Exception">Windows rejected the change.</exception>
-    /// <exception cref="InvalidOperationException">The device is not paired on any radio.</exception>
     public static void SetEnabled(ulong address, bool enabled, Action? changing = null)
     {
         if (!Native.TryFindPairedDevice(address, out nint radio, out Native.BluetoothDeviceInfo device))
@@ -24,8 +20,6 @@ internal static unsafe class HandsFree
             }
             changing?.Invoke();
             uint result = Native.BluetoothSetServiceState(radio, device, Service, enabled ? 1u : 0u);
-            // Windows may report the already-applied state as E_INVALIDARG, or race the state query and return
-            // ERROR_INVALID_PARAMETER; confirm the requested state before treating the latter as done.
             if (result is Native.ErrorSuccess or Native.EInvalidArg)
             {
                 return;
@@ -49,7 +43,6 @@ internal static unsafe class HandsFree
         }
     }
 
-    /// <summary>Whether Windows' Hands-Free service is on for the paired device; false when it is not paired. Blocking.</summary>
     public static bool IsEnabled(ulong address)
     {
         if (!Native.TryFindPairedDevice(address, out nint radio, out Native.BluetoothDeviceInfo device))

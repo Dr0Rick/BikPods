@@ -2,13 +2,10 @@ using System.Globalization;
 
 namespace WPods.Core;
 
-/// <summary>Bluetooth address helpers; addresses are BLUETOOTH_ADDRESS values (48 bits in a ulong).</summary>
 public static class Mac
 {
-    /// <summary>12 uppercase hex digits, e.g. 40DA5C668CB3 (settings key form).</summary>
     public static string Format(ulong address) => address.ToString("X12", CultureInfo.InvariantCulture);
 
-    /// <summary>Accepts 12 hex digits, optionally separated by ':' or '-'.</summary>
     public static bool TryParse(ReadOnlySpan<char> text, out ulong address)
     {
         Span<char> digits = stackalloc char[12];
@@ -30,7 +27,6 @@ public static class Mac
         return count == 12 && ulong.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out address);
     }
 
-    /// <summary>Finds "&amp;" + 12 hex digits + "_c" in an AAP service devnode id (...&amp;0&amp;40DA5C668CB3_C00000000).</summary>
     internal static bool TryParseInterfacePath(ReadOnlySpan<char> path, out ulong address)
     {
         for (int i = 0; i + 15 <= path.Length; i++)

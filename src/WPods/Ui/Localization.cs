@@ -4,7 +4,6 @@ using WPods.Core;
 
 namespace WPods.Ui;
 
-/// <summary>One locales\&lt;iso&gt;.json file.</summary>
 internal sealed class LocaleFile
 {
     public string OriginalName { get; set; } = "";
@@ -12,16 +11,11 @@ internal sealed class LocaleFile
     public Dictionary<string, string> Labels { get; set; } = [];
 }
 
-/// <summary>The locale in use: code, labels (en-US underneath for missing keys) and direction.</summary>
 internal sealed record ResolvedLocale(string Code, Dictionary<string, string> Labels, bool Rtl)
 {
     public string Text(string key) => Labels.GetValueOrDefault(key, key);
 }
 
-/// <summary>
-/// Locale files installed as locales\&lt;iso&gt;.json (filename = ISO code). Resolution: chosen code (or the Windows UI
-/// language for "system") -> a file with the same language subtag -> en-US -> another en-* -> any file.
-/// </summary>
 internal sealed class Localization
 {
     private const string Fallback = "en-US";
@@ -33,10 +27,8 @@ internal sealed class Localization
         _files = files;
     }
 
-    /// <summary>All installed locales by code (sorted).</summary>
     public IReadOnlyDictionary<string, LocaleFile> Files => _files;
 
-    /// <summary>Loads every readable locale file; null when there is none.</summary>
     public static Localization? Load(string directory)
     {
         var files = new SortedDictionary<string, LocaleFile>(StringComparer.OrdinalIgnoreCase);
@@ -66,14 +58,12 @@ internal sealed class Localization
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
             {
-                // Skip a broken file; the others still work.
                 Log.Warn("ui", $"locale file skipped: {path}: {e.Message}");
             }
         }
         return files.Count == 0 ? null : new Localization(files);
     }
 
-    /// <summary><paramref name="choice"/> = "system" or an ISO code.</summary>
     public ResolvedLocale Resolve(string choice)
     {
         string wanted = choice == "system" ? NativeUi.UserUiLanguage() : choice;

@@ -1,4 +1,3 @@
-// Segmented control on a radio group; tracks the checked value so updates touch only the inputs that change.
 import { setAttr, setDisabled, setHidden } from '../dom';
 import { bindText, type LabelKey } from '../i18n';
 import { Icon, type IconName } from '../icons';

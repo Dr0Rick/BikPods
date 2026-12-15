@@ -2,61 +2,36 @@ using System.ComponentModel;
 
 namespace WPods.Core;
 
-/// <summary>Why a pair is not attached although WPods is not trying to attach it.</summary>
 public enum IdleReason
 {
-    /// <summary>Attached, link down, or WPods is attaching / retrying.</summary>
     None,
-    /// <summary>The user pressed Disconnect: no auto-attach until the link drops or the user connects the pair.</summary>
     UserDisconnected,
-    /// <summary>
-    /// Every fast retry failed with the link up (slow retries continue), or 3 sessions in a row got no initial report.
-    /// Tried again at once on the next link-up, case opening or user Connect.
-    /// </summary>
     AttachGaveUp,
 }
 
-/// <summary>
-/// A paired AirPods device for the device list. Capabilities is the live set while attached, else every capability
-/// any attach reported plus the model baseline.
-/// </summary>
 public sealed record KnownDevice(
     ulong Address, string Name, string? ModelNumber, bool LinkUp, bool HasKeys, bool Attached, DeviceCapabilities Capabilities,
     IdleReason Idle, StemModes StemModes);
 
-/// <summary>
-/// Owns the single AAP session. Never pages: attaches only pairs whose ACL link Windows reports up (last-used first)
-/// and retries while it stays up. Events fire on thread-pool or CM notification threads; handlers must not block.
-/// </summary>
 public sealed class ConnectionManager : IAsyncDisposable
 {
-    // Windows may keep the ACL up after a disconnect request (e.g. buds in a closed case); a second request follows.
     private static readonly TimeSpan DisconnectTimeout = TimeSpan.FromSeconds(3);
-    // The AACP channel may refuse for 1-3 s after the ACL comes up while A2DP/AVRCP/HFP are set up, or longer with
-    // the buds in an open case; these retries cover about 15.5 s.
     private static readonly TimeSpan[] RetryDelays =
     [
         TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8),
     ];
-    // After the fast retries, one attempt per 30 s for as long as the link stays up.
     private static readonly TimeSpan SlowRetryDelay = TimeSpan.FromSeconds(30);
-    // Sessions in a row without an initial settings report before the pair is marked AttachGaveUp.
     private const int NoReportSessions = 3;
-    // From the attach until Windows' Hands-Free is turned off for a pair that still has it on.
     private const int HandsFreeSettleMs = 10000;
 
     private readonly BluetoothLink _link = new();
-    // Serializes every attach/detach decision; _session writes, _retries, _retrySerial and _disposed are guarded by it.
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<ulong, AttachRetry> _retries = [];
-    // The pairs with a pending retry, for readers without the gate (the UI): changed only with _retries.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, byte> _retrying = new();
-    // Guards _idle and _linkDownWaits (read by GetDevices and the CM notification thread without the gate).
     private readonly Lock _idleLock = new();
     private readonly Dictionary<ulong, IdleReason> _idle = [];
     private readonly Dictionary<ulong, TaskCompletionSource> _linkDownWaits = [];
     private AapSession? _session;
-    // Closed session still shown during an automatic re-attach after no initial report; set only under the gate.
     private AapSession? _reattaching;
     private long _retrySerial;
     private bool _disposed;
@@ -70,33 +45,22 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     public AapSession? Session => Volatile.Read(ref _session);
 
-    /// <summary>UI display only: also the closed session during an automatic re-attach, so the pair keeps its connected look.</summary>
     public AapSession? ShownSession => Session ?? Volatile.Read(ref _reattaching);
 
     public ulong LastUsed => Settings.LastUsed;
 
-    /// <summary>A session was opened; raised before it reads its first packet, so subscribers miss nothing.</summary>
     public event Action<AapSession>? Attached;
 
-    /// <summary>The session was closed (link down, user disconnect, switch or failure).</summary>
     public event Action<AapSession>? Detached;
 
-    /// <summary>ACL link of a paired AirPods went up (true) or down (false).</summary>
     public event Action<ulong, bool>? LinkChanged;
 
-    /// <summary>The result of <see cref="GetDevices"/> changed.</summary>
     public event Action? DevicesChanged;
 
-    /// <summary>Applying the Hands-Free policy on attach failed.</summary>
     public event Action<ulong, Exception>? HandsFreeFailed;
 
-    /// <summary>True when the attach-time Hands-Free policy starts a real change in Windows, false when it ends.</summary>
     public event Action<ulong, bool>? HandsFreeChanging;
 
-    /// <summary>
-    /// HD voice of a pair for the service (<see cref="HdVoiceOn"/>): raised on attach and on a change of the setting,
-    /// before Windows' Hands-Free changes.
-    /// </summary>
     public event Action<ulong, bool>? HdVoiceChanged;
 
     public void Start()
@@ -107,7 +71,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         _link.Start();
         CheckPairings();
         SeedHostSettings();
-        // The initial enumeration raises no events; subscribers created before Start need the first list.
         DevicesChanged?.Invoke();
         _ = Task.Run(() => OnLinkAsync(0));
     }
@@ -132,10 +95,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         return list;
     }
 
-    /// <summary>
-    /// Switches the session to a pair whose link is already up. Never pages. On failure a fresh retry series runs,
-    /// so the pair may still attach shortly after (<see cref="Attached"/>).
-    /// </summary>
     public async Task<bool> ConnectAsync(ulong address)
     {
         Log.Info("conn", $"ConnectAsync {Mac.Format(address)}: waiting for gate");
@@ -173,7 +132,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    /// <summary>Switches the session to the new default output pair unless the user disconnected it. Never pages.</summary>
     public async Task FollowDefaultOutputAsync(ulong address)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -190,10 +148,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Mac-like full disconnect: detaches at once, then asks Windows to drop the audio link, again if it is still up
-    /// 3 s later. False when there is no session or both requests failed (the pair is then attached again).
-    /// </summary>
     public async Task<bool> DisconnectAsync()
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -207,7 +161,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    /// <summary>Completes when a pending Disconnect of the pair is over; Windows may still drop the link for it.</summary>
     public Task DisconnectFinished(ulong address) =>
         Volatile.Read(ref _pendingDisconnect) is { } p && p.Address == address ? p.Done : Task.CompletedTask;
 
@@ -243,8 +196,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         bool accepted = false;
         try
         {
-            // Checked again before attempt 2: a lid open or Connect within the wait clears the flag, and a second
-            // request would drop the link the user just reconnected.
             for (int attempt = 1; attempt <= 2 && _link.IsUp(address) && GetIdle(address) == IdleReason.UserDisconnected; attempt++)
             {
                 int hr = await Task.Run(() => Native.wpn_bt_disconnect_audio(address)).ConfigureAwait(false);
@@ -278,7 +229,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         {
             return true;
         }
-        // Both requests rejected: the pair is still connected; show its real state.
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -299,10 +249,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         return false;
     }
 
-    /// <summary>
-    /// A Hands-Free change applies at once to the attached device; throws if Windows rejects it (still saved). Windows'
-    /// Hands-Free is off while DisableHandsFree or HD voice is on.
-    /// </summary>
     public async Task SetHostSettingsAsync(ulong address, HostSettings settings)
     {
         HostSettings previous = Settings.Get(address);
@@ -310,7 +256,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         bool handsFreeOff = settings.DisableHandsFree || hdVoice;
         bool handsFreeChanged = (previous.DisableHandsFree || HdVoiceOn(address, previous)) != handsFreeOff;
         Log.Info("conn", $"host settings {Mac.Format(address)}: disableHandsFree={settings.DisableHandsFree} hdVoice={settings.HdVoice} (runs {hdVoice}) lowLatency={settings.LowLatency} lowLatencyMic={settings.LowLatencyMic} micMode={settings.MicMode} duckPercent={settings.DuckPercent}");
-        // The service learns the HD voice choice before the mic pipeline starts or stops the voice link (HostSettingsChanged).
         if (previous.HdVoice != settings.HdVoice)
         {
             HdVoiceChanged?.Invoke(address, hdVoice);
@@ -329,7 +274,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    /// <summary>HD voice runs for the pair: on in its settings and offered for its model.</summary>
     public bool HdVoiceOn(ulong address, HostSettings settings) =>
         settings.HdVoice && ServiceStatus.HdVoiceAllowed(Session is { } session && session.Address == address
             ? session.State.ModelNumber
@@ -356,7 +300,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    // A pair was added or removed (CM notification thread): relay, then check for re-pairs off that thread.
     private void OnLinkDevicesChanged()
     {
         DevicesChanged?.Invoke();
@@ -378,8 +321,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    // A pair without the stereo mic stream keeps Hands-Free by default (its only mic without HD voice), and its HD voice
-    // mic starts in Wide Spectrum.
     private void SeedHostSettings(ulong address, string? modelNumber)
     {
         if (Models.HasStereoMic(modelNumber))
@@ -392,12 +333,10 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Kept in memory and written with the next settings change.
             Log.Warn("conn", $"host settings of {Mac.Format(address)} not saved: {e.Message}");
         }
     }
 
-    // True when a re-paired pair's remembered data was cleared.
     private bool CheckPairings()
     {
         bool cleared = false;
@@ -408,8 +347,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         return cleared;
     }
 
-    // A new install date of the pair's Windows device entry means it was removed and paired again: its remembered
-    // capabilities and pod settings are cleared (true). An unreadable date (e.g. radio off) changes nothing.
     private bool CheckPairing(ulong address)
     {
         if (Native.GetDeviceInstallDate(address) is not { } date)
@@ -423,13 +360,11 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Checked again on the next enumeration or attach.
             Log.Warn("conn", $"pairing date not saved: {e.Message}");
             return false;
         }
     }
 
-    // Called on the CM notification thread: relay, then decide off that thread.
     private void OnLinkChanged(ulong address, bool up)
     {
         Log.Info("conn", $"link {Mac.Format(address)} {(up ? "up" : "down")}");
@@ -448,7 +383,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         _ = Task.Run(() => OnLinkAsync(address));
     }
 
-    // Re-reads the current link state rather than trusting event order. address 0 = startup.
     private async Task OnLinkAsync(ulong address)
     {
         long waitStart = Environment.TickCount64;
@@ -474,7 +408,6 @@ public sealed class ConnectionManager : IAsyncDisposable
             }
             if (address != 0)
             {
-                // Every link-up event starts a new attach series for that pair.
                 RemoveRetryLocked(address);
                 if (GetIdle(address) == IdleReason.AttachGaveUp)
                 {
@@ -517,7 +450,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    // Never pages.
     private async Task FollowLocked(ulong address, string why)
     {
         if (_session?.Address == address)
@@ -547,10 +479,6 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     private bool CanRetry(ulong address) => _link.IsUp(address) && GetIdle(address) != IdleReason.UserDisconnected;
 
-    /// <summary>
-    /// Case lid opened or a bud left the case: as on iPhone and Mac, a held-back pair whose link is up is attached.
-    /// Called on the BLE thread; returns at once.
-    /// </summary>
     public void OnCaseOpened(ulong address)
     {
         if (GetIdle(address) != IdleReason.None && _link.IsUp(address))
@@ -577,7 +505,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         await OnLinkAsync(address).ConfigureAwait(false);
     }
 
-    // One attempt now; on failure the next retry is scheduled. newSeries restarts the retry count.
     private bool AttachLocked(ulong address, string reason, bool newSeries)
     {
         if (newSeries)
@@ -592,7 +519,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         return false;
     }
 
-    /// <summary>A retry is pending, as opposed to waiting for a first attach.</summary>
     public bool IsRetrying(ulong address) => _retrying.ContainsKey(address);
 
     private void SetRetryLocked(ulong address, AttachRetry retry)
@@ -607,7 +533,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         _retrying.TryRemove(address, out _);
     }
 
-    // Replaces any pending retry; after the fast series the pair is marked AttachGaveUp and retried slowly.
     private void ScheduleRetryLocked(ulong address)
     {
         if (_disposed || !CanRetry(address))
@@ -691,13 +616,11 @@ public sealed class ConnectionManager : IAsyncDisposable
             Log.Warn("conn", $"attach {Mac.Format(address)} ({reason}): open failed, Win32 error {error}, linkUp={_link.IsUp(address)}");
             if (error == Native.ErrorDeviceNotConnected)
             {
-                // The service sees no ACL: correct a stale "up" so the next real link-up raises an event again.
                 _link.Recheck(address);
             }
             return false;
         }
         Log.Info("conn", $"attach {Mac.Format(address)} ({reason}): opened");
-        // Before the session reads the remembered capabilities and pod-saved settings.
         CheckPairing(address);
         var session = new AapSession(address, stream, Settings, _link.ProductId(address));
         SeedHostSettings(address, session.State.ModelNumber);
@@ -723,7 +646,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Kept in memory and written with the next settings change; the attach goes on.
             Log.Warn("conn", $"lastUsed not saved: {e.Message}");
         }
         SetIdle(address, IdleReason.None, "attached");
@@ -740,7 +662,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         AapSession session = _session!;
         Log.Info("conn", $"detach {Mac.Format(session.Address)} ({reason}), status={session.State.Status}");
         Volatile.Write(ref _session, null);
-        // A completed initial report ends a run of sessions without one (ReattachAfterNoReportLocked).
         if (session.State.InitialReportDone && _retries.TryGetValue(session.Address, out AttachRetry? retry))
         {
             retry.NoReports = 0;
@@ -750,8 +671,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         DevicesChanged?.Invoke();
     }
 
-    // Session ended on its own: with the link still up the same pair is retried (the count restarts only after Ready,
-    // so open-then-fail loops stay bounded); otherwise another pair is tried.
     private async Task WatchAsync(AapSession session)
     {
         SessionEnd end = await session.Completion.ConfigureAwait(false);
@@ -773,7 +692,6 @@ public sealed class ConnectionManager : IAsyncDisposable
             bool reattach = end == SessionEnd.NoInitialReport && CanAutoAttach(address);
             if (reattach)
             {
-                // Shown (ShownSession) until the re-attach ends, so the UI never sees the pair detached in between.
                 Volatile.Write(ref _reattaching, session);
             }
             await DetachLocked(end switch
@@ -806,8 +724,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    // Reopens only the AAP session (the audio link stays up), at most NoReportSessions in a row, then marks the pair
-    // AttachGaveUp without slow retries. Counted in AttachRetry, so every new retry series restarts the count.
     private void ReattachAfterNoReportLocked(ulong address)
     {
         if (!_retries.TryGetValue(address, out AttachRetry? retry))
@@ -828,12 +744,10 @@ public sealed class ConnectionManager : IAsyncDisposable
         Volatile.Write(ref _reattaching, null);
         if (!attached)
         {
-            // Opening failed: the pair now shows as detached while the fast retries run.
             DevicesChanged?.Invoke();
         }
     }
 
-    // Attaches another pair whose link is already up (last-used first), skipping held-back pairs. Never pages.
     private void AttachOtherUpLocked(ulong excluded)
     {
         if (_session is not null || _disposed)
@@ -856,7 +770,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         Log.Info("conn", $"fallback: no other pair to attach (excluded {Mac.Format(excluded)})");
     }
 
-    // Persists the 0x1D model so the device list shows it while the pair is not attached.
     private void SaveModel(AapSession session)
     {
         if (session.State.ModelNumber is not { } number || session.State.ModelName is not { } name)
@@ -869,14 +782,12 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Cosmetic data only; retried on the next attach.
             Log.Warn("conn", $"model not saved: {e.Message}");
         }
     }
 
     private async Task ApplyHandsFreeOnAttachAsync(ulong address)
     {
-        // Set on the SetEnabled thread before Windows changes the service; read after the await.
         bool changing = false;
         AapSession? session = Session;
         HostSettings settings = Settings.Get(address);
@@ -885,18 +796,14 @@ public sealed class ConnectionManager : IAsyncDisposable
         bool disable = settings.DisableHandsFree || hdVoice;
         try
         {
-            // Windows sets up the pair's audio endpoints right after the link comes up; turning Hands-Free off during
-            // that leaves the stereo output without sound until Hands-Free connects once again.
             if (disable && await Task.Run(() => HandsFree.IsEnabled(address)).ConfigureAwait(false))
             {
                 Log.Info("conn", $"hands-free {Mac.Format(address)}: on in Windows, turned off once its audio is set up");
-                // Also not during a call: that would leave the stereo output paused for good.
                 do
                 {
                     await Task.Delay(HandsFreeSettleMs).ConfigureAwait(false);
                 }
                 while (Session == session && session?.CallAudio == true);
-                // Detached meanwhile: the next attach applies it. A settings change meanwhile has applied its own.
                 settings = Settings.Get(address);
                 if (Session != session || !(settings.DisableHandsFree || HdVoiceOn(address, settings)))
                 {
@@ -926,7 +833,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    // Retries the transient errors Windows reports right after a connect, or for a second or two after a disable.
     private static async Task ApplyHandsFreeAsync(ulong address, bool disable, Action? changing = null, int retries = 1, int retryDelayMs = 750)
     {
         Log.Info("conn", $"hands-free {Mac.Format(address)}: {(disable ? "disable" : "enable")}");
@@ -978,7 +884,6 @@ public sealed class ConnectionManager : IAsyncDisposable
         DevicesChanged?.Invoke();
     }
 
-    // Completed by OnLinkChanged when the pair's link goes down; registered before the disconnect request.
     private Task WaitForLinkDown(ulong address)
     {
         lock (_idleLock)
@@ -994,13 +899,10 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     private static string Describe(AapSession? session) => session is null ? "none" : Mac.Format(session.Address);
 
-    // Attach retry series of one pair; guarded by _gate.
     private sealed class AttachRetry
     {
         public int Attempts { get; set; }
-        // Sessions in a row that ended without an initial report (ReattachAfterNoReportLocked).
         public int NoReports { get; set; }
-        // Identifies the pending delay; a newer schedule or a reset makes older delays no-ops.
         public long Serial { get; set; }
     }
 }

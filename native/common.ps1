@@ -1,6 +1,3 @@
-# Helpers shared by the native build scripts (dot-sourced: . "$PSScriptRoot\common.ps1").
-
-# Downloads url to path unless path already has the expected hash.
 function Get-Pinned([string]$Url, [string]$Path, [string]$Sha256) {
     if ((Test-Path $Path) -and (Get-FileHash $Path -Algorithm SHA256).Hash -eq $Sha256) {
         return
@@ -14,7 +11,6 @@ function Get-Pinned([string]$Url, [string]$Path, [string]$Sha256) {
     }
 }
 
-# Imports the MSVC x64 environment (vcvars64.bat, optionally pinned to Windows SDK $Sdk) into this process.
 function Import-Msvc([string]$Sdk = '') {
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $vs) {
@@ -27,7 +23,6 @@ function Import-Msvc([string]$Sdk = '') {
     }
 }
 
-# Removes each directory if present, then creates it empty.
 function Reset-Dir([string[]]$Paths) {
     foreach ($dir in $Paths) {
         if (Test-Path $dir) {

@@ -100,8 +100,6 @@ export const createOfferList = (o: {
           { count: n },
         ),
       );
-      /* Keyed by offer id so a still-present button keeps its focus. A removed focused button hands focus to the pick
-         now at its position, or to the last pick. */
       const active = document.activeElement;
       const ids = new Set<DeviceId>();
       for (const offer of offers) {

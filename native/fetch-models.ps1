@@ -1,9 +1,4 @@
-# Fetches ONNX Runtime (CPU, win-x64 release build) and the pinned ONNX models with a direct download used by the
-# Audio\Onnx mic stages. Every download is SHA-256 checked; nothing is built.
-# Models without a download are exported by native\export-models.ps1.
-# Output: .build\native\bin\onnxruntime.dll and .build\native\bin\models\*.onnx
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell 5.1 downloads many times slower while drawing the progress bar.
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
@@ -15,7 +10,6 @@ $DpdfNet = 'https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43
 $FastEnhancer = 'https://github.com/aask1357/fastenhancer/releases/download'
 $Gtcrn = 'https://raw.githubusercontent.com/Xiaobin-Rong/gtcrn/502ebfab64da7c4a9af78dcb9c6ceef1ebb01c73/stream/onnx_models'
 
-# File name in models\ = source URL + SHA-256.
 $Models = [ordered]@{
     'dpdfnet2_48khz_hr.onnx' = "$DpdfNet/dpdfnet2_48khz_hr.onnx", '7F0575A5CEC0BA4FFD8F8BD657E06D007E4CCDD955D76FAAB922B9D3291DC14B'
     'dpdfnet8_48khz_hr.onnx' = "$DpdfNet/dpdfnet8_48khz_hr.onnx", '7B3AFBB260A08FE9AF3D16E3BDA992971BE1E7E951D1DEE7C2D235F5C43F5631'

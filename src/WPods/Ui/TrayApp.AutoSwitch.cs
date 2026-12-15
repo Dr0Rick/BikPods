@@ -3,17 +3,10 @@ using WPods.Core;
 
 namespace WPods.Ui;
 
-/// <summary>
-/// Switching between this PC and an iPhone (experimental): sound starting here brings the AirPods here, and this PC
-/// lets go as soon as the AirPods report that the other device plays. The service makes both connections possible
-/// (its DeviceIdentity); <see cref="AutoSwitchPolicy"/> decides when sound here counts.
-/// </summary>
 internal sealed partial class TrayApp
 {
     private const int MeterMs = 100;
-    // Sound heard this recently still goes on: one reading alone may fall into a gap.
     private const int StillLoudMs = 500;
-    // When the take-over is checked: after the tracker's claim.
     private const int TakeOverCheckMs = 2600;
 
     private readonly AutoSwitchPolicy _switchPolicy = new();
@@ -23,13 +16,10 @@ internal sealed partial class TrayApp
     private int _pausing;
     private bool _armPolicy;
     private long _loudAt;
-    // Under _switchLock.
     private AapSession? _switchSession;
     private AutoSwitchTracker? _tracker;
     private ulong _selfAddress;
-    // Sound here is connecting the AirPods: the session that follows starts claimed.
     private bool _claimNext;
-    // The user pressed Disconnect: sound here does not bring the AirPods back until they were connected again.
     private bool _releasedByUser;
 
     private void StartAutoSwitch()
@@ -44,7 +34,6 @@ internal sealed partial class TrayApp
     {
         SavePrefs(_prefs with { AutoSwitch = on });
         ApplyAutoSwitch();
-        // The AirPods ask who this PC is only when they connect. Not during a call or recording: used from the next connection then.
         if (_connections.Session is { } session && !_mic.Capturing)
         {
             Log.Info("switch", $"reconnecting {Mac.Format(session.Address)} to apply the change");
@@ -67,7 +56,6 @@ internal sealed partial class TrayApp
         {
             _switchSession = session;
             _selfAddress = self;
-            // Without this PC's address the other device cannot be told from it.
             _tracker = self == 0 ? null : new AutoSwitchTracker(self);
             if (_claimNext)
             {
@@ -102,7 +90,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // Read loop of the session: only follows the messages and queues what to do.
     private void OnSwitchPacket(ReadOnlySpan<byte> packet)
     {
         if (!_prefs.AutoSwitch)
@@ -155,7 +142,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // Several reasons can come together (audio source, take-over message, ownership): one run covers them.
     private void PauseHere(string why)
     {
         if (Interlocked.Exchange(ref _pausing, 1) != 0)
@@ -169,8 +155,6 @@ internal sealed partial class TrayApp
                 long lastSound = Environment.TickCount64 - Volatile.Read(ref _loudAt);
                 bool playing = EarPause.MediaPlaying();
                 int paused = EarPause.PauseForOtherDevice(PlaysHere);
-                // Sound that goes on now comes from something without media controls (a game, for example): it must not
-                // count as a new start, or it would take the AirPods straight back.
                 bool still = !PlaysHere() && Environment.TickCount64 - Volatile.Read(ref _loudAt) < StillLoudMs;
                 if (!still && !EarPause.MediaPlaying())
                 {
@@ -180,7 +164,6 @@ internal sealed partial class TrayApp
             }
             catch (Exception e)
             {
-                // On a pool thread an exception would end the app.
                 Log.Error("switch", "pausing failed", e);
             }
             finally
@@ -190,7 +173,6 @@ internal sealed partial class TrayApp
         });
     }
 
-    // The AirPods came back to this PC.
     private bool PlaysHere()
     {
         lock (_switchLock)
@@ -217,7 +199,6 @@ internal sealed partial class TrayApp
         });
     }
 
-    // Thread pool, one at a time.
     private void OnMeter()
     {
         if (Interlocked.Exchange(ref _metering, 1) != 0)
@@ -248,7 +229,6 @@ internal sealed partial class TrayApp
         }
         catch (Exception e)
         {
-            // On the timer's thread an exception would end the app.
             Log.Error("switch", "reading the sound level failed", e);
         }
         finally
@@ -358,7 +338,6 @@ internal sealed partial class TrayApp
             case { Action: SwitchAction.LetGo } back:
                 Run(session, back);
                 break;
-            // Not when nothing can be heard any more, or when a new connection would cut a recording.
             case { } silent when reconnect && Environment.TickCount64 - Volatile.Read(ref _loudAt) <= 1000 && !_mic.Capturing:
                 Log.Warn("switch", $"{silent.Why}: connecting again");
                 _ui.Post(_ => Disconnect(session.Address, reconnect: true), null);

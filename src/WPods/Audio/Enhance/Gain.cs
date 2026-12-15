@@ -1,6 +1,5 @@
 namespace WPods.Audio.Enhance;
 
-/// <summary>Fixed make-up gain: brings a variant's typical speech back to the loudness of enhancement Off.</summary>
 internal sealed class Gain : IMicStage
 {
     private readonly float _gain;

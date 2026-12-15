@@ -1,7 +1,3 @@
-# One-time update step, run by Setup while the service is stopped when it updates a WPods older than 0.4.3: "Low audio
-# latency" was one setting for sound and mic and is now two. Each pair's saved value moves to low mic latency, low audio
-# latency starts off, and hotkeys set for low latency move to low mic latency. Touches only those values in WPods'
-# own settings.
 param(
     [Parameter(Mandatory)][string]$PreviousVersion
 )
@@ -12,7 +8,6 @@ if (-not ([version]::TryParse($PreviousVersion, [ref]$null)) -or [version]$Previ
     exit 0
 }
 
-# Every user's settings.json, from the profile list (Setup may run as SYSTEM for a service update).
 $settingsFiles = foreach ($user in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList') {
     $dir = $user.GetValue('ProfileImagePath')
     if ($dir) {
@@ -21,8 +16,6 @@ $settingsFiles = foreach ($user in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windo
     }
 }
 
-# Text edits keep everything else as it is: "lowLatency" is a key only in the pairs' records, "lowLatency.on" and
-# "lowLatency.off" only in the hotkey bindings.
 $utf8 = New-Object System.Text.UTF8Encoding $false
 foreach ($file in $settingsFiles) {
     try {

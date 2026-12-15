@@ -2,12 +2,6 @@ using WPods.Audio.Dsp;
 
 namespace WPods.Audio.Enhance;
 
-/// <summary>
-/// Split-band de-esser: the side chain is the 5-9 kHz band (high-pass + low-pass), followed by a peak envelope
-/// (1 ms attack, 50 ms release); above the threshold the part of the signal above the 5 kHz split
-/// (signal - low-pass 5 kHz, so the bands always sum back to the input) is turned down by (1 - 1/ratio) dB per dB,
-/// at most the max reduction. Everything below 5 kHz is untouched. IIR, no latency.
-/// </summary>
 internal sealed class DeEsser : IMicStage
 {
     private readonly Biquad _split = Biquad.LowPass(Level.SampleRate, 5000f, 0.7071f);
@@ -16,7 +10,6 @@ internal sealed class DeEsser : IMicStage
     private readonly float[] _low = new float[Denoiser.FrameSize];
     private readonly float[] _side = new float[Denoiser.FrameSize];
     private readonly float _thresholdDb;
-    // Envelope (amplitude) at the threshold; at or below it nothing is reduced.
     private readonly float _thresholdLin;
     private readonly float _slope;
     private readonly float _maxReductionDb;

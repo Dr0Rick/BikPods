@@ -2,24 +2,17 @@ using Microsoft.Win32;
 
 namespace WPods.Ui;
 
-/// <summary>Windows accent ramp as "#rrggbb" (UISettings Accent, AccentDark1..3, AccentLight1..3).</summary>
 internal sealed record AccentRamp(string Accent, string Dark1, string Dark2, string Dark3, string Light1, string Light2, string Light3);
 
-/// <summary>Windows colour settings read from HKCU (no WinRT): app/taskbar light mode and the accent palette.</summary>
 internal static class WindowsTheme
 {
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private const string AccentKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
 
-    /// <summary>"Choose your default app mode" is Light.</summary>
     public static bool AppsUseLight() => ReadFlag("AppsUseLightTheme");
 
-    /// <summary>"Choose your default Windows mode" (taskbar) is Light.</summary>
     public static bool TaskbarUsesLight() => ReadFlag("SystemUsesLightTheme");
 
-    /// <summary>
-    /// AccentPalette = 8 RGBA entries: Light3, Light2, Light1, Accent, Dark1, Dark2, Dark3, (unused). Null when missing.
-    /// </summary>
     public static AccentRamp? ReadAccent()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(AccentKey);

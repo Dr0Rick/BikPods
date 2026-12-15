@@ -5,21 +5,8 @@ using WPods.Core;
 
 namespace WPods.Audio;
 
-/// <summary>
-/// One entry of a mic picker. <paramref name="Mmacs"/> is the model's compute in MMAC/s (millions of multiply-adds
-/// per second of audio), 0 for DSP-only stages; <paramref name="Weight"/> follows from it: "light", "medium", "heavy"
-/// or "veryHeavy" (&lt;500, 500-2500, 2500-10000, &gt;10000 MMAC/s; DSP-only stages are "light").
-/// <paramref name="LatencyMs"/> the added delay. <paramref name="Create"/> throws when a DLL or model is missing; null
-/// only for "raw" (no stage).
-/// </summary>
 internal sealed record MicOption(string Id, string Name, string Weight, int Threads, int Mmacs, float LatencyMs, Func<IMicStage>? Create);
 
-/// <summary>
-/// The models of each mic mode and the voice enhancements, in picker order (the user's preference order). Ids are
-/// stored in settings.json and sent to the UI; names are technical English (not localized). MMAC/s is counted from
-/// each ONNX graph (onnx-tool profile, in-model FFTs excluded) times the model's calls per second; DFN3 is its three
-/// graphs together. Delay is the engine agents' measurement.
-/// </summary>
 internal static class MicCatalog
 {
     private const string Light = "light";
@@ -66,7 +53,6 @@ internal static class MicCatalog
     private static readonly Dictionary<string, MicOption> WideSpectrumById = WideSpectrum.ToDictionary(o => o.Id, StringComparer.Ordinal);
     private static readonly Dictionary<string, MicOption> EnhancementById = Enhancements.ToDictionary(o => o.Id, StringComparer.Ordinal);
 
-    /// <summary>The model a mode uses until the user picks another.</summary>
     public static string DefaultModel(MicMode mode) => mode switch
     {
         MicMode.Standard => "gtcrn-vd",
@@ -74,7 +60,6 @@ internal static class MicCatalog
         _ => "webrtc-ns",
     };
 
-    /// <summary>The model <paramref name="id"/> of <paramref name="mode"/>'s list, or null.</summary>
     public static MicOption? FindModel(MicMode mode, string id) => (mode switch
     {
         MicMode.Standard => StandardById,

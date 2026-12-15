@@ -1,4 +1,3 @@
-/* Nearby popup entry. It never focuses itself; the host focuses the window on Win+Shift+A and sends `focus`. */
 import { applyCommon } from '../common';
 import {
   createAnnouncer,

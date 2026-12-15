@@ -1,7 +1,3 @@
-# Builds src\WPods\Assets\WPods.ico from the design's app-icon generator.
-# Headless Edge renders WPods.appIcon(size) for all nine sizes (tools\icon\render.html), then the PNGs are packed
-# into one .ico as PNG-compressed 32-bit entries (Vista+).
-# Usage: tools\make-icon.ps1 [-Generator <bundle.js or appicon.js>] [-Out <ico>] [-PngDir <dir to keep PNGs>]
 param(
     [string]$Generator = "$PSScriptRoot\icon\appicon.js",
     [string]$Out = "$PSScriptRoot\..\src\WPods\Assets\WPods.ico",
@@ -9,8 +5,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# The files are written through .NET, which resolves relative paths against the process cwd, not the PowerShell
-# location: resolve them here.
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 if ($PngDir) {
     $PngDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PngDir)
@@ -44,7 +38,6 @@ try {
         }
     }
 
-    # ICONDIR (6 bytes), one ICONDIRENTRY (16 bytes) per image, then the PNG data. 256 is stored as 0.
     $ms = New-Object IO.MemoryStream
     $w = New-Object IO.BinaryWriter $ms
     $w.Write([uint16]0)

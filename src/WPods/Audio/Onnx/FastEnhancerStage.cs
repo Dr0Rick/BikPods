@@ -2,14 +2,6 @@ using WPods.Audio.Dsp;
 
 namespace WPods.Audio.Onnx;
 
-/// <summary>
-/// FastEnhancer (SNU, MIT) waveform-to-waveform streaming ONNX export: per call the model takes one hop of new
-/// samples (its STFT, network and overlap-add run inside the graph, with the input and output overlap as caches) and
-/// returns one hop, delayed by n_fft - hop (the length of its first cache). Older exports (onnx-vd release) take the
-/// whole n_fft-sample frame instead of one hop; the stage then keeps that frame as a sliding window. 48 kHz models run
-/// on the stream directly; hops other than one 10 ms frame go through a <see cref="FrameFifo"/>. No allocation per
-/// frame; one caller at a time.
-/// </summary>
 internal sealed class FastEnhancerStage : IMicStage
 {
     public const string T48kFile = "fastenhancer48k_t.onnx";
@@ -22,7 +14,6 @@ internal sealed class FastEnhancerStage : IMicStage
     private readonly FrameFifo _fifo;
     private readonly float[] _block;
 
-    /// <param name="fileName">Model file (one of the *File constants).</param>
     public FastEnhancerStage(string fileName)
     {
         _model = new OnnxModel(fileName);

@@ -4,7 +4,6 @@ namespace WPods.Tests;
 
 public class DeviceIdentityTests
 {
-    // L2CAP header (length, CID 0x0041) + SDP_ServiceSearchAttributeResponse with a Device ID record as Windows sends it.
     private static byte[] Response(string attributes, byte pdu = 0x07)
     {
         byte[] list = Convert.FromHexString(attributes);
@@ -41,8 +40,8 @@ public class DeviceIdentityTests
     }
 
     [Theory]
-    [InlineData("3508" + "090001350319110B")]          // another service's record
-    [InlineData("3503" + "090201")]                    // attribute id without a value
+    [InlineData("3508" + "090001350319110B")]
+    [InlineData("3503" + "090201")]
     public void Other_answers_stay_as_they_are(string attributes)
     {
         byte[] packet = Response(attributes);
@@ -54,14 +53,12 @@ public class DeviceIdentityTests
     [Fact]
     public void Data_that_is_no_sdp_answer_stays_as_it_is()
     {
-        // The same bytes inside a request (0x06) or media must never be touched.
         byte[] request = Response(Windows, pdu: 0x06);
         byte[] before = [.. request];
         Assert.False(DeviceIdentity.Rewrite(request, out _));
         Assert.Equal(before, request);
         Assert.False(DeviceIdentity.Rewrite([], out _));
         Assert.False(DeviceIdentity.Rewrite([0x05, 0x00, 0x41], out _));
-        // A length that does not fit the packet.
         byte[] wrong = Response(Windows);
         wrong[8]++;
         Assert.False(DeviceIdentity.Rewrite(wrong, out _));

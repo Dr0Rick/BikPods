@@ -3,27 +3,17 @@ using Shortcut = WPods.Core.Shortcut;
 
 namespace WPods.Ui;
 
-/// <summary>Why a bound hotkey may not run as set.</summary>
 internal enum HotkeyStatus
 {
     Ok,
-    /// <summary>Turn on and Turn off of one setting share it: it switches between them.</summary>
     Toggle,
-    /// <summary>Shared with another action on the same setting: neither runs.</summary>
     Conflict,
-    /// <summary>Windows or another app registered it first.</summary>
     Taken,
-    /// <summary>WPods' own Win+Shift+A for the nearby popup.</summary>
     Reserved,
 }
 
-/// <summary>
-/// The hotkey actions and the registration of their shortcuts on the host window. An action id is "setting.verb";
-/// actions on different settings may share a shortcut and all run, except noise control with a mic mode.
-/// </summary>
 internal sealed class Hotkeys
 {
-    // Groups of a shortcut run in this order, and the first one's sound plays: noise, mic, then on/off settings.
     public static readonly string[] Actions =
     [
         "noise.cycle", "noise.off", "noise.transparency", "noise.adaptive", "noise.noiseCancellation",
@@ -36,8 +26,6 @@ internal sealed class Hotkeys
 
     private const int FirstId = 100;
 
-    // Win+Alt combinations are rarely used by apps, so they seldom take over an app's own keys. Low mic latency gets
-    // one key for both Turn on and Turn off, so it toggles.
     private static readonly Dictionary<string, Shortcut> Defaults = new()
     {
         ["noise.cycle"] = new(0x4E, (int)(NativeUi.ModWin | NativeUi.ModAlt)),
@@ -61,12 +49,10 @@ internal sealed class Hotkeys
         _host = host;
     }
 
-    /// <summary>The bound actions and their shortcuts, as last applied.</summary>
     public IReadOnlyDictionary<string, Shortcut> Bindings => _bindings;
 
     public static bool IsAction(string? name) => name is not null && Known.Contains(name);
 
-    /// <summary>The stored bindings, or the defaults while the user never changed one; unknown actions are left out.</summary>
     public static Dictionary<string, Shortcut> Effective(HotkeyConfig config)
     {
         var bindings = new Dictionary<string, Shortcut>();
@@ -82,7 +68,6 @@ internal sealed class Hotkeys
 
     public HotkeyStatus StatusOf(string action) => _status.GetValueOrDefault(action);
 
-    /// <summary>The other actions bound to <paramref name="action"/>'s shortcut.</summary>
     public IEnumerable<string> SharedWith(string action)
     {
         if (!_bindings.TryGetValue(action, out Shortcut shortcut))
@@ -115,7 +100,6 @@ internal sealed class Hotkeys
         foreach ((Shortcut _, List<string> actions) in _actionsByShortcut)
         {
             List<List<string>> groups = GroupBySetting(actions);
-            // Noise control and a mic mode on one shortcut clash too: the AirPods' chime would hide the mic mode's sound.
             bool noiseAndMic = groups.Exists(g => SettingOf(g[0]) == "noise") && groups.Exists(g => SettingOf(g[0]) == "mic");
             foreach (List<string> group in groups)
             {
@@ -135,7 +119,6 @@ internal sealed class Hotkeys
         }
     }
 
-    /// <summary>While the user records a shortcut, none is registered, so the keys reach the page.</summary>
     public void Pause(bool paused)
     {
         if (paused == _paused)
@@ -153,10 +136,6 @@ internal sealed class Hotkeys
         }
     }
 
-    /// <summary>
-    /// The actions a WM_HOTKEY id runs, one group per setting (a toggle pair is one group); <paramref name="conflicted"/>
-    /// tells whether a group was left out because its actions conflict.
-    /// </summary>
     public List<List<string>> Resolve(int id, out bool conflicted)
     {
         conflicted = false;
@@ -179,13 +158,11 @@ internal sealed class Hotkeys
         return runnable;
     }
 
-    /// <summary>"noise" for "noise.cycle".</summary>
     public static string SettingOf(string action) => action[..action.IndexOf('.')];
 
     private static bool IsTogglePair(List<string> group) =>
         group.Count == 2 && group.Contains(SettingOf(group[0]) + ".on") && group.Contains(SettingOf(group[0]) + ".off");
 
-    // In Actions order, so a group lists its actions the same way every time.
     private static List<List<string>> GroupBySetting(List<string> actions)
     {
         var groups = new List<List<string>>();

@@ -10,23 +10,11 @@ public enum OfferState
     Offer,
     Connecting,
     Connected,
-    /// <summary>Windows rejected the connect request, no link within 10 s, or attaching failed; Retry = connect again.</summary>
     Failed,
 }
 
-/// <summary>One nearby pair offered for connecting.</summary>
 public sealed record NearbyOffer(ulong Address, string Name, AirPodsModel Model, PodBatteries Batteries, OfferState State);
 
-/// <summary>
-/// Mac-like nearby popup logic. Always scans passively; an advert counts only when its address resolves with the IRK
-/// of a paired AirPods that has proximity keys and whose link to Windows is down. An offer appears when that pair's lid
-/// opens (first advert with the lid open after closed or unseen) with at least one bud in the case; closing the lid
-/// removes it unless it is connecting. <see cref="Dismiss"/> removes it, and only the next opening shows it again.
-/// Single-battery models (AirPods Max) have no lid or case signal: their offer appears when the pair starts advertising
-/// after being gone, and a dismissal lasts until it is gone again. 45 s without adverts = gone (offer removed, lid state forgotten).
-/// <see cref="OffersChanged"/> fires on thread-pool threads (BLE, CM notification, timer or connect continuation),
-/// only on a real change; handlers must not block and should read <see cref="Offers"/>.
-/// </summary>
 public sealed class NearbyService : IDisposable
 {
     private const long GoneMs = 45_000;
@@ -36,12 +24,10 @@ public sealed class NearbyService : IDisposable
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     private readonly ConnectionManager _connections;
-    // _scanLock is never taken while holding _lock: wpn_ble_stop waits for running callbacks, which take _lock.
     private readonly Lock _lock = new();
     private readonly Lock _scanLock = new();
     private readonly Lock _refreshLock = new();
     private readonly Dictionary<ulong, Pair> _pairs = [];
-    // Advertising address -> pair, null = not ours. RPAs rotate about every 15 min, so hits stay cached.
     private readonly Dictionary<ulong, Pair?> _resolved = [];
     private readonly System.Threading.Timer _expiry;
     private GCHandle _self;
@@ -50,10 +36,8 @@ public sealed class NearbyService : IDisposable
     private bool _disposed;
     private int _generation;
     private NearbyOffer[] _offers = [];
-    // Under _lock: valid proximity adverts that resolve to no paired AirPods, logged as one count per 10 s.
     private int _misses;
     private long _missWindowStart;
-    // Under _lock: adverts of a paired AirPods dropped because the encrypted block does not confirm them, same logging.
     private int _drops;
     private long _dropWindowStart;
 
@@ -63,27 +47,14 @@ public sealed class NearbyService : IDisposable
         _expiry = new System.Threading.Timer(static state => ((NearbyService)state!).OnExpiry(), this, Timeout.Infinite, Timeout.Infinite);
     }
 
-    /// <summary>Current offers (immutable snapshot).</summary>
     public IReadOnlyList<NearbyOffer> Offers => Volatile.Read(ref _offers);
 
     public event Action? OffersChanged;
 
-    /// <summary>
-    /// <see cref="IsNearby"/> changed for some pair. Same threading as <see cref="OffersChanged"/>; handlers must not
-    /// block and should call <see cref="IsNearby"/>.
-    /// </summary>
     public event Action? NearbyChanged;
 
-    /// <summary>
-    /// A paired AirPods' case lid opened, or a bud left the case (proximity adverts), whatever the link state. Raised on
-    /// the BLE thread on the edge only; handlers must not block. Not raised for single-battery models (no case signal).
-    /// </summary>
     public event Action<ulong>? CaseOpened;
 
-    /// <summary>
-    /// "Connected to another device": the pair's proximity adverts are seen (resolved with its keys, last one less
-    /// than 45 s ago) while its link to Windows is down, unless the last one said both buds are in the closed case.
-    /// </summary>
     public bool IsNearby(ulong address)
     {
         lock (_lock)
@@ -92,7 +63,6 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    /// <summary>A pair connected to another device, from its last advert: a bud is in an ear, it is in a call.</summary>
     public (bool InEar, bool InCall) Elsewhere(ulong address)
     {
         lock (_lock)
@@ -108,15 +78,10 @@ public sealed class NearbyService : IDisposable
         _connections.LinkChanged += OnLinkChanged;
         _connections.DevicesChanged += Refresh;
         Refresh();
-        // A radio that is switched back on (or plugged in) re-arrives as an interface; the helper's watcher has stopped by then.
         _radioNotify = Native.RegisterInterfaceNotification(Native.RadioInterface, GCHandle.ToIntPtr(_self), &OnRadioNotify);
         RestartScan();
     }
 
-    /// <summary>
-    /// User clicked Connect (or Retry): asks Windows to connect audio, waits up to 10 s for the link, then switches the
-    /// session to this pair. The only place that pages the AirPods.
-    /// </summary>
     public async Task ConnectAsync(ulong address)
     {
         var link = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -129,7 +94,6 @@ public sealed class NearbyService : IDisposable
                 return;
             }
             pair.Link = link;
-            // SetLinkUp completes the wait only when the link comes up; a Retry after a failed attach finds it up already.
             if (pair.LinkUp)
             {
                 link.TrySetResult();
@@ -140,8 +104,6 @@ public sealed class NearbyService : IDisposable
         }
         OffersChanged?.Invoke();
         OfferState result = OfferState.Failed;
-        // One 10 s budget for link up and attach. A refused request (hr < 0) still waits: Windows or the AirPods may
-        // connect anyway, and only "no link" or "no attach" within the budget is a failure.
         long deadline = Environment.TickCount64 + (long)ConnectTimeout.TotalMilliseconds;
         try
         {
@@ -159,17 +121,14 @@ public sealed class NearbyService : IDisposable
         }
         catch (TimeoutException)
         {
-            // No link within 10 s.
             Log.Info("nearby", $"connect {Mac.Format(address)}: no link within 10 s");
         }
         catch (TaskCanceledException)
         {
-            // Cancelled or dismissed; the offer was already updated.
             Log.Info("nearby", $"connect {Mac.Format(address)}: link wait cancelled");
         }
         catch (Exception e)
         {
-            // Anything else (e.g. detaching the old session) fails the connect; the offer must not stay Connecting.
             Log.Error("nearby", $"connect {Mac.Format(address)} failed", e);
         }
         bool changed;
@@ -192,7 +151,6 @@ public sealed class NearbyService : IDisposable
 
     private static TimeSpan Remaining(long deadline) => TimeSpan.FromMilliseconds(Math.Max(0, deadline - Environment.TickCount64));
 
-    // ConnectAsync failed but its retry series (or the link-up attach) may still attach the pair within the budget.
     private async Task<bool> WaitForAttachAsync(ulong address, long deadline)
     {
         var attached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -222,7 +180,6 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    /// <summary>Stops waiting for every connect in progress; those offers go back to <see cref="OfferState.Offer"/>.</summary>
     public void CancelConnect()
     {
         bool changed = false;
@@ -249,7 +206,6 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    /// <summary>"Not now" (or the UI closing a Connected offer): hides the offer until the lid closes and opens again.</summary>
     public void Dismiss(ulong address)
     {
         bool changed;
@@ -301,12 +257,9 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    // Helper DLL: serialized calls on WinRT thread-pool threads.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static unsafe void OnAdvert(nint context, ulong address, byte addressType, short rssi, byte* data, uint length)
     {
-        // Windows reports a device it stopped hearing (~60 s after its last advert) with RSSI -127 and that advert's old
-        // payload: not an advert.
         try
         {
             if (rssi != LostRssi && GCHandle.FromIntPtr(context).Target is NearbyService self)
@@ -316,7 +269,6 @@ public sealed class NearbyService : IDisposable
         }
         catch (Exception e)
         {
-            // An exception escaping an unmanaged callback ends the process unlogged.
             Log.Error("nearby", "advert handler failed", e);
         }
     }
@@ -331,8 +283,6 @@ public sealed class NearbyService : IDisposable
         return 0;
     }
 
-    // The helper's watcher stops silently when it aborts (e.g. radio off); stop + start revives it.
-    // A failed start (no radio) is retried on the next radio arrival or link-up.
     private unsafe void RestartScan()
     {
         lock (_scanLock)
@@ -372,8 +322,6 @@ public sealed class NearbyService : IDisposable
                 CountAndLog(ref _misses, ref _missWindowStart, "matched no paired AirPods");
                 return;
             }
-            // The resolved address never expires and bytes 5-8 are clear: an advert counts only when its encrypted
-            // levels confirm the clear ones, so a captured advert with flipped bits does nothing.
             AirPodsModel model = pair.Offer?.Model ?? Models.FromProximityId(Proximity.ModelId(data)) ?? Models.FromModelNumber(pair.ModelNumber) ?? Models.Unknown;
             if (Proximity.ReadBatteries(data, pair.EncCipher, model.SingleBattery, pair.Offer?.Batteries ?? default) is not { } batteries)
             {
@@ -401,7 +349,6 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    // Under _lock.
     private static void CountAndLog(ref int count, ref long windowStart, string what)
     {
         long now = Environment.TickCount64;
@@ -428,7 +375,6 @@ public sealed class NearbyService : IDisposable
         return null;
     }
 
-    // Under _lock. model and batteries come from HandleAdvert's check of the advert.
     private bool Update(Pair pair, ReadOnlySpan<byte> data, AirPodsModel model, PodBatteries batteries)
     {
         pair.LastSeen = Environment.TickCount64;
@@ -437,7 +383,6 @@ public sealed class NearbyService : IDisposable
         {
             Log.Info("nearby", $"{Mac.Format(pair.Address)} arrived (adverts seen), linkUp={pair.LinkUp}");
             pair.Present = true;
-            // Every other present pair expires earlier, so an armed timer is already due first.
             if (!_expiryArmed)
             {
                 _expiryArmed = true;
@@ -480,7 +425,6 @@ public sealed class NearbyService : IDisposable
         {
             return false;
         }
-        // AirPods Max have no lid or case signal: offered on arrival (after 45 s unseen). Others: lid opening with a bud in the case.
         if (model.SingleBattery ? !arrived : (!pair.LidOpen || wasOpen || !budInCase))
         {
             return false;
@@ -533,7 +477,6 @@ public sealed class NearbyService : IDisposable
         Raise(changed, nearbyChanged);
     }
 
-    // CM notification thread.
     private void OnLinkChanged(ulong address, bool up)
     {
         bool changed = false;
@@ -552,14 +495,12 @@ public sealed class NearbyService : IDisposable
             }
         }
         Raise(changed, nearbyChanged);
-        // No radio-state event exists in Core; a link coming up also means the radio is on.
         if (up)
         {
             ThreadPool.QueueUserWorkItem(static s => s.RestartScan(), this, preferLocal: false);
         }
     }
 
-    // Under _lock. A link that comes up ends a connect wait; an idle or failed offer disappears (connected to Windows).
     private static bool SetLinkUp(Pair pair, bool up)
     {
         if (pair.LinkUp != up)
@@ -581,7 +522,6 @@ public sealed class NearbyService : IDisposable
         return false;
     }
 
-    // Pairs = paired AirPods with proximity keys. Serialized so an older device list never overwrites a newer one.
     private void Refresh()
     {
         bool changed = false;
@@ -650,7 +590,6 @@ public sealed class NearbyService : IDisposable
         Raise(changed, nearbyChanged);
     }
 
-    // Outside _lock.
     private void Raise(bool offersChanged, bool nearbyChanged)
     {
         if (offersChanged)
@@ -663,7 +602,6 @@ public sealed class NearbyService : IDisposable
         }
     }
 
-    // Under _lock.
     private void Publish()
     {
         int count = 0;
@@ -686,7 +624,6 @@ public sealed class NearbyService : IDisposable
         Volatile.Write(ref _offers, offers);
     }
 
-    // All members are used under _lock.
     private sealed class Pair(ulong address) : IDisposable
     {
         private ProximityKeys? _keys;
@@ -699,21 +636,16 @@ public sealed class NearbyService : IDisposable
         public bool LinkUp { get; set; }
         public bool Present { get; set; }
         public bool LidOpen { get; set; }
-        /// <summary>Last advert's bud-in-case flag; only used to log changes.</summary>
         public bool BudInCase { get; set; }
-        /// <summary>Last advert: lid closed with both buds in the case (the case sends a short burst, then goes silent).</summary>
         public bool InClosedCase { get; set; }
-        /// <summary>Last advert: a bud is in an ear, and what the AirPods do (see <see cref="Proximity.Activity"/>).</summary>
         public bool InEar { get; set; }
         public byte Activity { get; set; }
         public long LastSeen { get; set; }
         public int Generation { get; set; }
         public NearbyOffer? Offer { get; set; }
         public bool Nearby => Present && !LinkUp && !InClosedCase;
-        /// <summary>Completed when the link comes up during a connect; cancelled to abandon the connect.</summary>
         public TaskCompletionSource? Link { get; set; }
 
-        /// <summary>False when <paramref name="keys"/> is the instance already in use (SettingsStore replaces it on change).</summary>
         public bool SetKeys(ProximityKeys keys)
         {
             if (ReferenceEquals(_keys, keys))

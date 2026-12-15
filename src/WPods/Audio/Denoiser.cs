@@ -2,10 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Audio;
 
-/// <summary>
-/// RNNoise state: 480-sample 48 kHz frames, floats in 16-bit scale. Default model compiled into rnnoise.dll.
-/// One caller at a time.
-/// </summary>
 internal sealed unsafe partial class Denoiser : IDisposable
 {
     public const int FrameSize = 480;
@@ -21,10 +17,6 @@ internal sealed unsafe partial class Denoiser : IDisposable
         }
     }
 
-    /// <summary>
-    /// Denoises one frame and returns RNNoise's voice probability (0..1) for this input frame. The output lags the
-    /// input by one frame (RNNoise's analysis window).
-    /// </summary>
     public float Process(float* output, float* input) => rnnoise_process_frame(_state, output, input);
 
     public void Dispose()

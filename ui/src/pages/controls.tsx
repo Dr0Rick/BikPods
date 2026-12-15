@@ -1,4 +1,3 @@
-// Controls page; each group shows only when the AirPods support it.
 import { createChoiceList } from '../components/choiceList';
 import { type Busy, createBusy } from '../components/common';
 import { createSegmented, type Segmented } from '../components/segmented';
@@ -95,8 +94,6 @@ export const createControls = (ctx: Ctx): Page => {
       },
     }),
   );
-  /* Press-and-hold cycle. The Off row shows only while Allow Off isn't known to be off; a click that would leave fewer
-     than STEM_MIN modes is silently ignored, as on iPhone. */
   const stemChecked = new Set<StemMode>();
   const stem = createChoiceList<StemMode>({
     items: [
@@ -125,7 +122,6 @@ export const createControls = (ctx: Ctx): Page => {
 
   let stemGroup!: HTMLElement;
   let stemList!: HTMLDivElement;
-  // Conversation awareness "Lower media to"; enabled while the pair is attached, even with the feature off.
   let duckGroup!: HTMLElement;
   let duck!: HTMLInputElement;
   let duckValue!: HTMLSpanElement;

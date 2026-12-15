@@ -1,5 +1,3 @@
-// LC3 encoder and decoder (liblc3) for the AirPods' HD voice: mono float PCM, resampled by liblc3 between the codec
-// rate and the PCM rate.
 #include <cstdlib>
 
 #include <lc3.h>
@@ -7,8 +5,6 @@
 #include "wpods_native.h"
 
 namespace {
-
-// liblc3's state follows this header in the same allocation (alignas keeps it aligned for liblc3).
 struct alignas(16) Codec {
     void* handle;
     int samples;
@@ -32,7 +28,7 @@ Codec* allocate(int frame_us, int pcm_rate, unsigned size)
     return codec;
 }
 
-} // namespace
+}
 
 void* __cdecl wpn_lc3_decoder_create(int frame_us, int sample_rate, int pcm_rate)
 {
@@ -57,7 +53,6 @@ int __cdecl wpn_lc3_decode(void* decoder, const unsigned char* frame, int nbytes
     if (!codec || !pcm) {
         return -1;
     }
-    // A frame that fails to decode is concealed by liblc3 (result 1), which still fills pcm.
     if (lc3_decode(static_cast<lc3_decoder_t>(codec->handle), frame, frame ? nbytes : 0, LC3_PCM_FORMAT_FLOAT, pcm, 1) < 0) {
         return -1;
     }

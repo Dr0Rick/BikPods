@@ -10,7 +10,6 @@ public sealed partial class EarPause
     private static readonly TimeSpan ResumeWindow = TimeSpan.FromSeconds(15);
 
     private readonly Lock _lock = new();
-    // Under _lock.
     private AapSession? _session;
     private int _latest = Unknown;
     private bool _earDetectionOn;
@@ -19,9 +18,7 @@ public sealed partial class EarPause
     private string? _forget;
     private Timer? _timer;
     private int _timerGeneration;
-    // Worker only (at most one worker runs, guarded by _running).
     private int _applied = Unknown;
-    // The native helper remembers paused sessions (wpn_media_pause_all paused at least one since the last resume/forget).
     private bool _pending;
 
     public EarPause(ConnectionManager connections)
@@ -88,7 +85,6 @@ public sealed partial class EarPause
         }
     }
 
-    // Under _lock.
     private void Kick()
     {
         if (!_running)
@@ -116,7 +112,6 @@ public sealed partial class EarPause
                 count = _latest;
                 if (count > 0)
                 {
-                    // A bud is in ear: the 15 s window is over either way.
                     StopTimer();
                 }
                 if (!reset && forget is null && (session is null || count == _applied))
@@ -170,7 +165,6 @@ public sealed partial class EarPause
         Log.Info("earpause", $"{what}: resume -> {Describe(resumed)}");
     }
 
-    // Never plays: pauses whatever is playing, and at 0 in ear starts the resume window.
     private void OnRemoved(AapSession session, string what, int count)
     {
         if (CanAct(session, what))
@@ -210,7 +204,6 @@ public sealed partial class EarPause
         Log.Info("earpause", $"{reason}: paused sessions forgotten (no resume)");
     }
 
-    // Under _lock.
     private void StartTimer()
     {
         StopTimer();
@@ -218,7 +211,6 @@ public sealed partial class EarPause
         _timer = new Timer(_ => OnWindowExpired(generation), null, ResumeWindow, Timeout.InfiniteTimeSpan);
     }
 
-    // Under _lock. A callback already queued sees a newer generation and does nothing.
     private void StopTimer()
     {
         if (_timer is null)
@@ -267,11 +259,6 @@ public sealed partial class EarPause
         _ => $"error 0x{resumed:X8}",
     };
 
-    /// <summary>
-    /// The other device took the AirPods: pauses everything that plays here, for good (no resume on ear detection).
-    /// Looks again twice, as a browser shows its next playing tab only after the first one is paused. Blocks for about
-    /// a second; <paramref name="stop"/> ends it early. Returns the number of sessions paused.
-    /// </summary>
     internal static int PauseForOtherDevice(Func<bool> stop)
     {
         int total = 0;
@@ -294,7 +281,6 @@ public sealed partial class EarPause
         return total;
     }
 
-    /// <summary>A player with media controls (browser video, music app) plays on this PC.</summary>
     internal static bool MediaPlaying() => wpn_media_playing() > 0;
 
     [LibraryImport("wpods_native.dll")]

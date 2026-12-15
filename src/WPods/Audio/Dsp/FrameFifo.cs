@@ -1,12 +1,5 @@
 namespace WPods.Audio.Dsp;
 
-/// <summary>
-/// Re-blocks a stream of fixed-size frames (e.g. 480 samples per 10 ms) into blocks of another size (a model hop)
-/// and back. Per frame: <see cref="PushInput"/> once, then <see cref="PopBlock"/> / <see cref="PushBlock"/> while a
-/// block is available, then <see cref="PopOutput"/> once. The output starts with <see cref="LatencySamples"/> zeros
-/// (hop - gcd(frameSize, hop), the least that keeps a full frame always ready), so the round trip adds exactly that
-/// delay. No allocation per call; one caller at a time.
-/// </summary>
 internal sealed class FrameFifo
 {
     private readonly float[] _input;
@@ -14,8 +7,6 @@ internal sealed class FrameFifo
     private int _inputCount;
     private int _outputCount;
 
-    /// <param name="frameSize">Samples per <see cref="PushInput"/> / <see cref="PopOutput"/> call.</param>
-    /// <param name="hop">Samples per <see cref="PopBlock"/> / <see cref="PushBlock"/> call.</param>
     public FrameFifo(int frameSize, int hop)
     {
         if (frameSize < 1 || hop < 1)
@@ -34,10 +25,8 @@ internal sealed class FrameFifo
 
     public int Hop { get; }
 
-    /// <summary>Delay added by the re-blocking, in samples.</summary>
     public int LatencySamples { get; }
 
-    /// <summary>Appends one input frame (<see cref="FrameSize"/> samples).</summary>
     public void PushInput(ReadOnlySpan<float> frame)
     {
         if (frame.Length != FrameSize)
@@ -48,7 +37,6 @@ internal sealed class FrameFifo
         _inputCount += FrameSize;
     }
 
-    /// <summary>Moves the next <see cref="Hop"/> input samples into block; false when fewer are buffered.</summary>
     public bool PopBlock(Span<float> block)
     {
         if (block.Length != Hop)
@@ -65,7 +53,6 @@ internal sealed class FrameFifo
         return true;
     }
 
-    /// <summary>Appends one processed block (<see cref="Hop"/> samples).</summary>
     public void PushBlock(ReadOnlySpan<float> block)
     {
         if (block.Length != Hop)
@@ -76,7 +63,6 @@ internal sealed class FrameFifo
         _outputCount += Hop;
     }
 
-    /// <summary>Moves the next <see cref="FrameSize"/> processed samples into frame.</summary>
     public void PopOutput(Span<float> frame)
     {
         if (frame.Length != FrameSize)

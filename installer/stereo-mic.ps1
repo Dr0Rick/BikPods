@@ -1,8 +1,3 @@
-# One-time update step for AirPods without the stereo mic stream (AirPods 1-3, Pro 1, Max 1), run by Setup between
-# stopping and starting the service when it updates a WPods older than 0.4.3: turns their saved "Disable Hands-Free
-# mode" off (it was the old default), moves a default (Standard) mic mode to Wide Spectrum for their HD voice mic, and
-# removes the WPods mic WPods made for them. Touches only those pairs' entries in WPods' own settings and registry
-# values, and only non-present devnodes with their WPods mic serial.
 param(
     [Parameter(Mandatory)][string]$PreviousVersion
 )
@@ -13,14 +8,12 @@ if (-not ([version]::TryParse($PreviousVersion, [ref]$null)) -or [version]$Previ
     exit 0
 }
 
-# Model numbers (AAP 0x1D) and Bluetooth product IDs of the models without the stream, as in Models.cs.
 $numbers = 'A1523', 'A1722', 'A2032', 'A2031', 'A2565', 'A2564', 'A2084', 'A2083', 'A2096', 'A3184'
 $productIds = '2002', '200F', '2013', '200E', '200A', '201F'
 $enum = 'HKLM:\SYSTEM\CurrentControlSet\Enum'
 $micDevice = 'USB\VID_1209&PID_0001'
 $serviceKey = 'HKLM:\SOFTWARE\WPods\Service'
 
-# Every user's settings.json, from the profile list (Setup may run as SYSTEM for a service update).
 $settingsFiles = foreach ($user in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList') {
     $dir = $user.GetValue('ProfileImagePath')
     if ($dir) {
@@ -29,8 +22,6 @@ $settingsFiles = foreach ($user in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windo
     }
 }
 
-# Addresses (12 hex digits, as WPods writes them) of the pairs without the stream: by the stored 0x1D model, or by the
-# product ID in Windows' Bluetooth device names ("..._VID&0001004c_PID&200a\...&<address>_C00000000").
 $pairs = @{}
 foreach ($file in $settingsFiles) {
     try {
@@ -60,9 +51,6 @@ if ($pairs.Count -eq 0) {
 }
 Write-Host ('AirPods without the stereo mic: ' + (($pairs.GetEnumerator() | ForEach-Object { "$($_.Key) ($($_.Value))" }) -join ', '))
 
-# 1. Saved "Disable Hands-Free mode" on -> off, mic mode Standard (or its legacy names) -> Wide Spectrum. Text edits
-#    of those values keep everything else as it is; the record's first property is disableHandsFree (HostSettings) and
-#    it holds no nested object, so the patterns match only the "devices" entry.
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $defaultMode = '^(standard|voiceiso1|voiceiso2)$'
 foreach ($file in $settingsFiles) {
@@ -92,7 +80,6 @@ foreach ($file in $settingsFiles) {
     }
 }
 
-# 2. The service's wanted mic and remembered mic names of those pairs.
 $service = Get-Item $serviceKey -ErrorAction Ignore
 if ($service) {
     $micAddress = $service.GetValue('MicAddress')
@@ -105,8 +92,6 @@ if ($service) {
     }
 }
 
-# 3. Their WPods mic devnodes (USB\VID_1209&PID_0001\WPODS<address> and its children), only while not present: the
-#    service is stopped, so they are unplugged. The pid.codes test ID is shared; the WPODS serial is ours alone.
 Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class Devnode {
@@ -124,7 +109,6 @@ $roots = @($pairs.Keys | ForEach-Object { "$micDevice\WPODS$_" } | Where-Object 
 if ($roots.Count -eq 0) {
     exit 0
 }
-# Every instance ID once; children are found through their parent's ParentIdPrefix ("<prefix>&...").
 $all = foreach ($enumerator in Get-ChildItem $enum -ErrorAction Ignore) {
     foreach ($device in Get-ChildItem $enumerator.PSPath -ErrorAction Ignore) {
         foreach ($instance in Get-ChildItem $device.PSPath -ErrorAction Ignore) {
@@ -132,7 +116,6 @@ $all = foreach ($enumerator in Get-ChildItem $enum -ErrorAction Ignore) {
         }
     }
 }
-# Children first, so a parent goes after its subtree.
 function Get-Subtree([string]$id) {
     $prefix = (Get-ItemProperty -LiteralPath "$enum\$id" -Name ParentIdPrefix -ErrorAction Ignore).ParentIdPrefix
     if (-not $prefix) { return }

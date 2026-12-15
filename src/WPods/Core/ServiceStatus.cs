@@ -7,50 +7,37 @@ using Timer = System.Threading.Timer;
 
 namespace WPods.Core;
 
-/// <summary>WPods.Service state; values 0 to 4 match the service's.</summary>
 internal enum ServiceState
 {
     Starting = 0,
     Running = 1,
-    /// <summary>The Guard gave the adapter back to the Windows driver after repeated failures.</summary>
     Native = 2,
-    /// <summary>No adapter to take over (<see cref="ServiceStatus.Detail"/> says why).</summary>
     Unsupported = 3,
-    /// <summary>An update is installing: the app closes and the new service reopens it.</summary>
     Updating = 4,
-    /// <summary>App side only: the pipe cannot be opened and the Guard did not trip.</summary>
     NotRunning = 5,
 }
 
-/// <summary>Service updater state; values match the service's.</summary>
 internal enum UpdateStatus
 {
     Idle = 0,
     Checking = 1,
     Downloading = 2,
-    /// <summary>Downloaded and verified; installs at the next app or Windows start, or on "Update now".</summary>
     Ready = 3,
     Installing = 4,
 }
 
-/// <summary>Update state from the service; empty strings when not set.</summary>
 internal sealed record UpdateInfo(UpdateStatus Status, bool Auto, bool Checked, string Installed, string Available, string NotesUrl, string Error)
 {
     public static readonly UpdateInfo Unknown = new(UpdateStatus.Idle, true, false, "", "", "", "");
 }
 
-/// <summary>
-/// Tracks WPods.Service state over its pipe and reconnects with capped backoff.
-/// Events fire on a pool or timer thread under the internal lock: handlers must not block or call back in.
-/// </summary>
 internal sealed class ServiceStatus : IDisposable
 {
-    private const int MaxBackoffShift = 6; // 1 s up to 64 s
+    private const int MaxBackoffShift = 6;
     private const string GuardKey = Brand.StateKey;
     private const string GuardValue = "GuardTripped";
 
     private readonly Lock _lock = new();
-    // HD voice per pair as last set; sent again after every connect, as the pipe may have been closed meanwhile.
     private readonly Dictionary<ulong, bool> _hdVoice = [];
     private bool? _autoSwitch;
     private readonly Timer _reconnect;
@@ -58,7 +45,6 @@ internal sealed class ServiceStatus : IDisposable
     private ServiceState? _state;
     private int _failures;
     private bool _disposed;
-    // Connect thread only.
     private bool _announced;
 
     public ServiceStatus()
@@ -72,7 +58,6 @@ internal sealed class ServiceStatus : IDisposable
 
     public UpdateInfo Update { get; private set; } = UpdateInfo.Unknown;
 
-    /// <summary>Service reason code for the state, e.g. "not-usb", "none", "usbip-missing" when Unsupported.</summary>
     public string Detail { get; private set; } = "";
 
     public void SetAutoUpdate(bool on) => Send([ServicePipes.SetAutoUpdateMessage, on ? (byte)1 : (byte)0], "auto-update");
@@ -81,13 +66,10 @@ internal sealed class ServiceStatus : IDisposable
 
     public void UpdateNow() => Send([ServicePipes.UpdateNowMessage], "update now");
 
-    /// <summary>HD voice is offered for models without the stereo mic stream.</summary>
     public static bool HdVoiceAllowed(string? modelNumber) => !Models.HasStereoMic(modelNumber);
 
-    /// <summary>Tells the service to run Hands-Free itself for the pair (on) or not; it keeps the choice.</summary>
     public void SetHdVoice(ulong address, bool on)
     {
-        // Under the lock, so a reconnect's replay never sends an older choice after this one.
         lock (_lock)
         {
             _hdVoice[address] = on;
@@ -95,7 +77,6 @@ internal sealed class ServiceStatus : IDisposable
         }
     }
 
-    /// <summary>Tells the service to let the AirPods share this PC with an iPhone; sent again after every reconnect.</summary>
     public void SetAutoSwitch(bool on)
     {
         lock (_lock)
@@ -135,7 +116,6 @@ internal sealed class ServiceStatus : IDisposable
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
             {
-                // The read loop detects the broken pipe and reconnects.
                 Log.Warn("service", $"{what}: write failed: 0x{e.HResult:X8} {e.Message}");
             }
         }
@@ -143,7 +123,6 @@ internal sealed class ServiceStatus : IDisposable
 
     public void Start() => ThreadPool.QueueUserWorkItem(static s => ((ServiceStatus)s!).Connect(), this);
 
-    /// <summary>Asks the service to take over the adapter again; dropped while the pipe is closed.</summary>
     public void Retry() => Send([ServicePipes.ServiceRetryMessage], "retry adapter takeover");
 
     public void Dispose()
@@ -161,7 +140,6 @@ internal sealed class ServiceStatus : IDisposable
         }
     }
 
-    // Runs on the pool or the reconnect timer, never concurrently: a reconnect is scheduled only while the pipe is closed.
     private void Connect()
     {
         NamedPipeClientStream? pipe = ServicePipes.Connect(ServicePipes.ServicePipe, out int error);
@@ -182,7 +160,6 @@ internal sealed class ServiceStatus : IDisposable
             Log.Info("service", "pipe opened");
             _pipe = pipe;
         }
-        // Once per app run: lets the service install an already downloaded update.
         if (!_announced)
         {
             _announced = true;
@@ -261,7 +238,6 @@ internal sealed class ServiceStatus : IDisposable
         {
             if (_pipe == pipe)
             {
-                // The last state is kept until the reconnect result replaces it.
                 Log.Warn("service", $"{reason}; reconnecting");
                 _pipe.Dispose();
                 _pipe = null;
@@ -291,7 +267,6 @@ internal sealed class ServiceStatus : IDisposable
 
     private static bool GuardTripped() => Flag(GuardValue);
 
-    /// <summary>Setup installed usbip-win2, so the service starts only after the next Windows restart.</summary>
     public static bool WaitsForRestart() => Flag("WaitsForRestart");
 
     private static bool Flag(string name)

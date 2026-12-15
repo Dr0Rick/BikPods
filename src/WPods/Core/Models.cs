@@ -2,19 +2,10 @@ using System.Collections.Frozen;
 
 namespace WPods.Core;
 
-/// <summary>
-/// Art is the illustration key; SingleBattery means one battery (AirPods Max) instead of left, right and case.
-/// StereoMic: the AAP 0x58 mic stream (Apple's studio-quality recording, H2 chip), which keeps audio in stereo.
-/// </summary>
 public sealed record AirPodsModel(string Name, string Art, DeviceCapabilities Capabilities, bool SingleBattery, bool StereoMic);
 
-/// <summary>
-/// Model table keyed by AAP 0x1D model number (per Apple support 109525) and by Bluetooth product ID
-/// (proximity advert bytes 3-4, little-endian). Capabilities here are baselines merged into <see cref="DeviceState.Capabilities"/>.
-/// </summary>
 public static class Models
 {
-    /// <summary>Model not in the table: plain AirPods illustration, no baseline features; the stereo mic is tried.</summary>
     public static readonly AirPodsModel Unknown = new("AirPods", "airpods", DeviceCapabilities.None, SingleBattery: false, StereoMic: true);
 
     private static readonly FrozenDictionary<ushort, AirPodsModel> ByProximityId;
@@ -23,7 +14,6 @@ public static class Models
 
     static Models()
     {
-        // Baselines per Apple's AirPods User Guide and Apple support 104979; EarDetection covers Max head detection.
         const DeviceCapabilities airPods12 = DeviceCapabilities.EarDetection | DeviceCapabilities.MicSide;
         const DeviceCapabilities controls = DeviceCapabilities.PressSpeed | DeviceCapabilities.HoldDuration | DeviceCapabilities.ToneVolume;
         const DeviceCapabilities airPods3 = airPods12 | controls;
@@ -39,7 +29,6 @@ public static class Models
 
         (AirPodsModel Model, ushort[] Ids, string[] Numbers)[] table =
         [
-            // StereoMic: H2 models only (Apple's studio-quality recording); W1/H1 models never answer the stream's START.
             (new("AirPods 1", "airpods", airPods12, false, false), [0x2002], ["A1523", "A1722"]),
             (new("AirPods 2", "airpods", airPods12, false, false), [0x200F], ["A2032", "A2031"]),
             (new("AirPods 3", "airpods", airPods3, false, false), [0x2013], ["A2565", "A2564"]),
@@ -74,11 +63,9 @@ public static class Models
 
     public static AirPodsModel? FromProximityId(ushort id) => ByProximityId.GetValueOrDefault(id);
 
-    /// <summary>A model number for this product ID, standing in for 0x1D until the AirPods send it.</summary>
     public static string? ModelNumberOf(ushort productId) => NumberByProductId.GetValueOrDefault(productId);
 
     public static AirPodsModel? FromModelNumber(string? number) => number is null ? null : ByModelNumber.GetValueOrDefault(number);
 
-    /// <summary>False only for a known model without the stereo mic stream; unknown models are tried.</summary>
     public static bool HasStereoMic(string? number) => (FromModelNumber(number) ?? Unknown).StereoMic;
 }

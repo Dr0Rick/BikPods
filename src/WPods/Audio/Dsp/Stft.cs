@@ -1,24 +1,12 @@
 namespace WPods.Audio.Dsp;
 
-/// <summary>Analysis and synthesis window of an <see cref="Stft"/> (periodic, the same shape on both sides).</summary>
 internal enum StftWindow
 {
-    /// <summary>sqrt(Hann): power-complementary at 50 % overlap.</summary>
     SqrtHann,
 
-    /// <summary>Vorbis power-complementary window (DeepFilterNet's choice): sin(pi/2 sin^2(pi (n + 0.5) / W)).</summary>
     Vorbis,
 }
 
-/// <summary>
-/// Streaming STFT / inverse STFT (weighted overlap-add). Each <see cref="Analyze"/> call takes <see cref="Hop"/> new
-/// samples and returns the spectrum of the last <see cref="WindowSize"/> samples (windowed, zero-padded to
-/// the FFT size, unnormalized <see cref="RealFft"/> layout: <see cref="Bins"/> interleaved re/im pairs).
-/// Each <see cref="Synthesize"/> call takes one spectrum and returns <see cref="Hop"/> samples. The synthesis window
-/// is divided by the overlap-added product of both windows, so an unmodified spectrum reconstructs the input exactly,
-/// delayed by <see cref="LatencySamples"/> = WindowSize - Hop. Analysis and synthesis states are independent.
-/// No allocation per call; one caller at a time.
-/// </summary>
 internal sealed class Stft
 {
     private readonly RealFft _fft;
@@ -28,10 +16,6 @@ internal sealed class Stft
     private readonly float[] _frame;
     private readonly float[] _overlap;
 
-    /// <param name="fftSize">FFT size (even, half factors into 2, 3, 5).</param>
-    /// <param name="hop">Samples per call, 1..windowSize.</param>
-    /// <param name="window">Window shape.</param>
-    /// <param name="windowSize">Window length, at most fftSize; 0 means fftSize.</param>
     public Stft(int fftSize, int hop, StftWindow window = StftWindow.SqrtHann, int windowSize = 0)
     {
         if (windowSize == 0)
@@ -62,7 +46,6 @@ internal sealed class Stft
             });
         }
 
-        // Output sample n of a frame is summed with the frames hop, 2 hop, ... away: divide by that window sum.
         _synthesisWindow = new float[windowSize];
         for (int n = 0; n < windowSize; n++)
         {
@@ -87,13 +70,10 @@ internal sealed class Stft
 
     public int WindowSize { get; }
 
-    /// <summary>Complex bins per spectrum (FftSize / 2 + 1); a spectrum span holds 2 * Bins floats.</summary>
     public int Bins => _fft.Bins;
 
-    /// <summary>Input-to-output delay of an analysis + synthesis round trip, in samples.</summary>
     public int LatencySamples => WindowSize - Hop;
 
-    /// <summary>Takes <see cref="Hop"/> new samples and writes 2 * <see cref="Bins"/> floats.</summary>
     public void Analyze(ReadOnlySpan<float> input, Span<float> spectrum)
     {
         if (input.Length != Hop)
@@ -111,7 +91,6 @@ internal sealed class Stft
         _fft.Forward(_frame, spectrum);
     }
 
-    /// <summary>Takes 2 * <see cref="Bins"/> floats and writes <see cref="Hop"/> output samples.</summary>
     public void Synthesize(ReadOnlySpan<float> spectrum, Span<float> output)
     {
         if (output.Length != Hop)

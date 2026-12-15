@@ -11,17 +11,8 @@ internal enum TrayDevice
     Max,
 }
 
-/// <summary>Everything the tray glyph depends on; a new icon is drawn only when this changes.</summary>
-/// <param name="Size">Icon size in physical pixels (SM_CXSMICON at the taskbar's DPI).</param>
-/// <param name="Level">Ring level 0-100; -1 = not reported (track only).</param>
 internal readonly record struct TrayGlyph(int Size, bool LightTaskbar, bool Connected, TrayDevice Device, int Level, bool Charging, bool Mic);
 
-/// <summary>
-/// Draws the TrayIcon design (WPods.tray() in the design bundle) with GDI+: track ring, battery arc from 12 o'clock
-/// clockwise with round caps, the device glyph (or a bolt while charging), and the mic dot cut out of everything with a gap.
-/// Each rendition (16, 20, 24, 32 px) has its own geometry (the largest one that fits the size is used), scaled so the
-/// ring's outer edge touches the icon's edges: Windows adds the tray padding itself.
-/// </summary>
 internal static unsafe partial class TrayIconRenderer
 {
     private sealed record Geometry(
@@ -65,10 +56,8 @@ internal static unsafe partial class TrayIconRenderer
         Color.FromArgb(0x1B, 0x1B, 0x1B), Color.FromArgb(41, 0, 0, 0), Color.FromArgb(107, 0, 0, 0),
         Color.FromArgb(0x24, 0x8A, 0x3D), Color.FromArgb(0xD7, 0x00, 0x15), Color.FromArgb(0xC9, 0x34, 0x00));
 
-    // Bolt polygon in its box (fractions of width, height).
     private static readonly PointF[] Bolt = [new(0.62f, 0), new(0.04f, 0.56f), new(0.46f, 0.56f), new(0.36f, 1), new(0.96f, 0.42f), new(0.54f, 0.42f), new(0.72f, 0)];
 
-    /// <summary>Draws the glyph; the caller owns the returned HICON (DestroyIcon).</summary>
     public static nint Render(TrayGlyph glyph)
     {
         int index = glyph.Size >= 32 ? 3 : glyph.Size >= 24 ? 2 : glyph.Size >= 20 ? 1 : 0;
@@ -150,7 +139,6 @@ internal static unsafe partial class TrayIconRenderer
         {
             case TrayDevice.Case:
             {
-                // One rounded body with the lid seam cut out (even-odd).
                 using var path = new GraphicsPath(FillMode.Alternate);
                 AddRoundedRect(path, g.CaseX, g.CaseY, g.CaseW, g.CaseH, g.CaseRadius);
                 path.AddRectangle(new RectangleF(g.CaseX, g.SeamY, g.CaseW, g.SeamH));
@@ -171,7 +159,6 @@ internal static unsafe partial class TrayIconRenderer
             }
             default:
             {
-                // Heads and stems in one clockwise path, so overlaps unite under the winding rule.
                 using var buds = new GraphicsPath(FillMode.Winding);
                 AddCircle(buds, g.HeadLeftX, g.HeadY, g.HeadR);
                 AddRoundedRect(buds, g.StemLeftX, g.HeadY, g.StemW, g.StemBottom - g.HeadY, g.StemW / 2);
@@ -190,7 +177,6 @@ internal static unsafe partial class TrayIconRenderer
         path.CloseFigure();
     }
 
-    // Clockwise, like AddCircle.
     private static void AddRoundedRect(GraphicsPath path, float x, float y, float w, float h, float r)
     {
         r = Math.Min(r, Math.Min(w / 2, h / 2));
@@ -203,7 +189,6 @@ internal static unsafe partial class TrayIconRenderer
         path.CloseFigure();
     }
 
-    // Multiplies alpha by (1 - antialiased coverage of hole), like the design's SVG mask.
     private static void Erase(Bitmap bitmap, GraphicsPath hole)
     {
         int size = bitmap.Width;
@@ -230,7 +215,6 @@ internal static unsafe partial class TrayIconRenderer
         bitmap.UnlockBits(target);
     }
 
-    // 32-bit icon with straight alpha (the AND mask is ignored for 32-bit colour bitmaps).
     private static nint ToIcon(Bitmap bitmap)
     {
         int size = bitmap.Width;

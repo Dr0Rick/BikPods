@@ -1,4 +1,3 @@
-// First-run page; "Agree and get started" accepts the not-an-Apple-app terms.
 import { createSwitch } from '../components/common';
 import { setChecked, setText } from '../dom';
 import { post } from '../host';
@@ -7,7 +6,6 @@ import { Icon, type IconName } from '../icons';
 import { current, micLabel, store } from '../state';
 import type { Ctx, Page } from './page';
 
-// The WPods mic's name parts: the connected pair, else the selected one.
 const micVars = (): { name: string; label: string } => {
   const d =
     store.attached === null

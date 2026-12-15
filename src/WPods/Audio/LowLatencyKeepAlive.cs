@@ -4,11 +4,6 @@ using WPods.Core;
 
 namespace WPods.Audio;
 
-/// <summary>
-/// Loops an inaudible 18.5 kHz, 1-LSB tone on the default output so Windows keeps the Bluetooth audio stream
-/// open (no wake-up delay). Active only while a session is attached and that device's LowLatency (low audio latency)
-/// host setting is on. Create before <see cref="ConnectionManager.Start"/>.
-/// </summary>
 public sealed unsafe partial class LowLatencyKeepAlive
 {
     private const uint SndAsync = 0x1;
@@ -18,7 +13,7 @@ public sealed unsafe partial class LowLatencyKeepAlive
     private const int SampleRate = 44_100;
     private const int ToneHz = 18_500;
     private const int Channels = 2;
-    private const int DataLength = SampleRate * Channels * sizeof(short); // 1 s; 18 500 whole cycles, loops seamlessly
+    private const int DataLength = SampleRate * Channels * sizeof(short);
     private const int HeaderLength = 44;
 
     private readonly SettingsStore _settings;
@@ -35,10 +30,6 @@ public sealed unsafe partial class LowLatencyKeepAlive
         _settings.HostSettingsChanged += OnHostSettingsChanged;
     }
 
-    /// <summary>
-    /// Windows refused to play the keep-alive sound. Raised on the thread that applied the change (attach:
-    /// thread-pool; settings change: the caller of SetHostSettingsAsync); must not block.
-    /// </summary>
     public event Action? Failed;
 
     private void OnAttached(AapSession session)
@@ -101,7 +92,6 @@ public sealed unsafe partial class LowLatencyKeepAlive
         Log.Info("keepalive", $"started for {Mac.Format(_address)}");
     }
 
-    // Built once in the pinned heap: PlaySound reads it asynchronously for as long as it loops.
     private static byte[] CreateWave()
     {
         byte[] wave = GC.AllocateArray<byte>(HeaderLength + DataLength, pinned: true);
@@ -110,7 +100,7 @@ public sealed unsafe partial class LowLatencyKeepAlive
         BinaryPrimitives.WriteInt32LittleEndian(span[4..], HeaderLength - 8 + DataLength);
         "WAVEfmt "u8.CopyTo(span[8..]);
         BinaryPrimitives.WriteInt32LittleEndian(span[16..], 16);
-        BinaryPrimitives.WriteInt16LittleEndian(span[20..], 1); // PCM
+        BinaryPrimitives.WriteInt16LittleEndian(span[20..], 1);
         BinaryPrimitives.WriteInt16LittleEndian(span[22..], Channels);
         BinaryPrimitives.WriteInt32LittleEndian(span[24..], SampleRate);
         BinaryPrimitives.WriteInt32LittleEndian(span[28..], SampleRate * Channels * sizeof(short));

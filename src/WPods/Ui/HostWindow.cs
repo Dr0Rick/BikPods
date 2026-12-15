@@ -2,14 +2,8 @@ using System.Runtime.InteropServices;
 
 namespace WPods.Ui;
 
-/// <summary>
-/// Hidden top-level window for system broadcasts (colour, theme, display and DPI changes) and global hotkeys: the
-/// popup's Win+Shift+A and the user's hotkeys. Message-only windows don't receive broadcasts, so this is a real
-/// (never shown) popup window.
-/// </summary>
 internal sealed class HostWindow : NativeWindow, IDisposable
 {
-    /// <summary>WM_HOTKEY id of the popup's Win+Shift+A.</summary>
     public const int PopupHotKeyId = 1;
 
     private const uint VkA = 0x41;
@@ -28,7 +22,6 @@ internal sealed class HostWindow : NativeWindow, IDisposable
         CreateHandle(new CreateParams { Caption = Brand.Name, Style = NativeUi.WsPopup, ExStyle = NativeUi.WsExToolWindow });
     }
 
-    /// <summary>Registers or unregisters Win+Shift+A; a shortcut already taken by another app is skipped silently.</summary>
     public void SetHotKey(bool enabled)
     {
         if (enabled)
@@ -41,7 +34,6 @@ internal sealed class HostWindow : NativeWindow, IDisposable
         }
     }
 
-    /// <summary>False when Windows or another app already has the shortcut. Auto-repeat never fires it again.</summary>
     public bool Register(int id, uint modifiers, uint vk)
     {
         if (_registered.Contains(id))

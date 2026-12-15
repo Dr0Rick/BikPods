@@ -7,14 +7,12 @@ using Shortcut = WPods.Core.Shortcut;
 
 namespace WPods.Ui;
 
-// Global hotkeys: running their actions, the notification window that confirms them, and the Hotkeys page.
 internal sealed partial class TrayApp
 {
     private const int OsdMarginDip = 24;
     private const int VkF13 = 0x7C;
     private const int VkF24 = 0x87;
 
-    // Stem order of the home page and the AirPods' own settings.
     private static readonly ListeningMode[] NoiseOrder =
         [ListeningMode.Off, ListeningMode.Transparency, ListeningMode.Adaptive, ListeningMode.NoiseCancellation];
 
@@ -28,12 +26,9 @@ internal sealed partial class TrayApp
     private bool _osdShown;
     private bool _osdSuspendPending;
     private Size _osdSize;
-    // Monitor the notification shows on, kept while it stays up so new content doesn't move it.
     private Point? _osdAnchor;
-    // Last notification sent, posted again if the page loads after it; its number tells a stale "osdHidden" apart.
     private string? _osdMessage;
     private int _osdSeq;
-    // Mode the attached pair had before its current one, for a second press of a mode's hotkey.
     private AapSession? _modesSession;
     private ListeningMode? _noiseLast;
     private ListeningMode? _noisePrevious;
@@ -59,7 +54,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // Groups run one after another; the notification shows each as pending, then its result.
     private async void RunHotkey(int id)
     {
         List<List<string>> groups = _hotkeys.Resolve(id, out bool conflicted);
@@ -96,8 +90,6 @@ internal sealed partial class TrayApp
                 _ => await ToggleAsync(setting, group, Pending),
             };
             items[slot] = outcome.Item;
-            // One sound per press, from the first group in Actions order: noise control (the AirPods' own chime when
-            // it worked), then mic modes, then on/off settings.
             if (slot == 0)
             {
                 cue = outcome.Cue;
@@ -111,8 +103,6 @@ internal sealed partial class TrayApp
     }
 
     private static Outcome Fail(string title, string reason) => new(new OsdItem("warning", title, reason, "fail"), Sounds.Cue.Error);
-
-    // ---- Noise control ----
 
     private async Task<Outcome> NoiseAsync(string action, Action<OsdItem> pending)
     {
@@ -162,7 +152,6 @@ internal sealed partial class TrayApp
         var done = new OsdItem(NoiseIcon(target), NoiseName(target), group, "mode");
         pending(done with { Tone = "pending" });
         bool ok = await RunCommandAsync((x, ct) => x.SetListeningModeAsync(target, ct), Dirty.ListeningMode, toast: false);
-        // The AirPods play their own chime for a new listening mode.
         return ok ? new Outcome(done, null) : Fail(NoiseName(target), Text("toast.noResponse"));
     }
 
@@ -175,7 +164,6 @@ internal sealed partial class TrayApp
         _ => true,
     };
 
-    // The next mode after `from` in the stored press-and-hold cycle, as a stem press would pick it.
     private ListeningMode NextNoise(AapSession session, ListeningMode from)
     {
         StemModes cycle = _settings.GetStemModes(session.Address);
@@ -199,8 +187,6 @@ internal sealed partial class TrayApp
         _ => StemModes.NoiseCancellation,
     };
 
-    // The home page's rules: no change with both AirPods out of the ears, and Noise Cancellation or Adaptive need both
-    // in unless "Noise cancellation with one AirPod" is on. Returns the label key of the reason.
     private static string? NoiseBlocked(DeviceState s, ListeningMode target)
     {
         if (Models.FromModelNumber(s.ModelNumber)?.SingleBattery == true)
@@ -236,8 +222,6 @@ internal sealed partial class TrayApp
         ListeningMode.Adaptive => "nc-adaptive",
         _ => "nc-anc",
     };
-
-    // ---- Mic modes ----
 
     private async Task<Outcome> MicAsync(string action, Action<OsdItem> pending)
     {
@@ -291,7 +275,6 @@ internal sealed partial class TrayApp
         });
     }
 
-    // Home page order: Standard, Voice Isolation, Wide Spectrum.
     private static MicMode NextMic(MicConfig config, MicMode from)
     {
         MicMode[] all = MicConfig.AllModes;
@@ -316,9 +299,6 @@ internal sealed partial class TrayApp
         _ => "mic-wide",
     };
 
-    // ---- On/off settings ----
-
-    // A group is "x.on", "x.off" or both (the same hotkey toggles).
     private async Task<Outcome> ToggleAsync(string setting, List<string> group, Action<OsdItem> pending)
     {
         (string title, string icon) = setting switch
@@ -353,7 +333,6 @@ internal sealed partial class TrayApp
         {
             "mixer" => _settings.Mixer.Enabled,
             "lowLatency" => host.LowLatency,
-            // Only for a pair whose mic comes through WPods, as on the settings page.
             "lowLatencyMic" when Models.HasStereoMic(s!.ModelNumber) || _connections.HdVoiceOn(session!.Address, host) => host.LowLatencyMic,
             "handsFree" => !host.DisableHandsFree,
             "conversation" when (caps & DeviceCapabilities.ConversationAwareness) != 0 => s!.ConversationAwareness == true,
@@ -365,14 +344,12 @@ internal sealed partial class TrayApp
         {
             return Fail(title, Text("osd.notSupported"));
         }
-        // HD voice keeps Windows' Hands-Free off, as on the settings page.
         if (setting == "handsFree" && _connections.HdVoiceOn(session!.Address, host))
         {
             return Fail(title, Text("osd.hdVoiceOn"));
         }
         bool on = group.Count == 2 ? !was : group[0].EndsWith(".on", StringComparison.Ordinal);
         var done = new OsdItem(icon, title, Text(on ? "osd.on" : "osd.off"), on ? "on" : "off");
-        // A Hands-Free change still applying: this press only shows it; the running change reports its result.
         if (setting == "handsFree" && _handsFreeApplying.ContainsKey(session!.Address))
         {
             return new Outcome(done with { Tone = "pending" }, null);
@@ -414,7 +391,6 @@ internal sealed partial class TrayApp
         return ok ? new Outcome(done, on ? Sounds.Cue.On : Sounds.Cue.Off) : Fail(title, Text(failure));
     }
 
-    // Connect: the last used pair; Disconnect: the attached one. One hotkey for both switches between them.
     private async Task<Outcome> ConnectionAsync(List<string> group, Action<OsdItem> pending)
     {
         AapSession? session = _connections.Session;
@@ -422,7 +398,6 @@ internal sealed partial class TrayApp
         ulong address = session?.Address ?? _settings.LastUsed;
         string title = Find(address)?.Name is { Length: > 0 } name ? name : Text("app.name");
         var done = new OsdItem("bluetooth", title, Text(connect ? "status.connected" : "status.notConnected"), connect ? "on" : "off");
-        // Disconnect during a connect cancels it, like the home page's Cancel.
         if (!connect && session is null && _connecting.Contains(address))
         {
             Cancel(address);
@@ -437,7 +412,6 @@ internal sealed partial class TrayApp
             return Fail(title, Text("toast.connectFailed"));
         }
         var connecting = new OsdItem("bluetooth", title, Text("status.connecting"), "pending");
-        // A connect still under way: this press only shows it; the running one reports its result.
         if (connect && (_connecting.Contains(address)
             || _offerByAddress.TryGetValue(address, out NearbyOffer? offer) && offer.State == OfferState.Connecting))
         {
@@ -453,7 +427,6 @@ internal sealed partial class TrayApp
         {
             return Fail(title, Text("toast." + failure));
         }
-        // Cancelled from the home page or by a Disconnect hotkey.
         return _connections.Session?.Address == address ? new Outcome(done, Sounds.Cue.On) : new Outcome(done with { Detail = Text("status.notConnected"), Tone = "off" }, null);
     }
 
@@ -469,7 +442,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // Called from Flush: remembers the attached pair's previous listening and mic mode.
     private void TrackModes(AapSession? session)
     {
         if (session != _modesSession)
@@ -499,9 +471,6 @@ internal sealed partial class TrayApp
         }
     }
 
-    // ---- Hotkeys page ----
-
-    // A shortcut needs Ctrl, Alt or Win, so it never takes over typing; F13 to F24 may go alone.
     private static bool TryParseShortcut(JsonElement value, out Shortcut? shortcut)
     {
         shortcut = null;
@@ -548,7 +517,6 @@ internal sealed partial class TrayApp
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Kept for this session; the next successful save writes it.
             Log.Warn("hotkeys", $"settings not saved: {e.Message}");
         }
     }
@@ -559,8 +527,6 @@ internal sealed partial class TrayApp
         MessageWriter.WriteHotkeys(w, _hotkeys, _settings.Hotkeys.Sounds);
         PostMain(_writer.End());
     }
-
-    // ---- Notification window ----
 
     private void ShowOsd(List<OsdItem?> items)
     {
@@ -597,8 +563,6 @@ internal sealed partial class TrayApp
         window.Pane.Post(_osdMessage);
     }
 
-    // A WebView2 paints only in a shown window, so the window is shown cloaked until the page reports its first frame
-    // of the new content (osdReady); a cold page would otherwise flash an empty window.
     private static void ArmOsd(PopupWindow window)
     {
         if (!window.Visible)
@@ -619,7 +583,6 @@ internal sealed partial class TrayApp
         _osd = window;
         _osdShown = false;
         _osdSize = Size.Empty;
-        // A typical size until the page reports its own.
         (Rectangle area, uint dpi) = NativeUi.PrimaryMonitor();
         float scale = dpi / 96f;
         int width = (int)MathF.Round(360 * scale);
@@ -693,12 +656,10 @@ internal sealed partial class TrayApp
             _osdAnchor = Cursor.Position;
         }
         PlaceOsd();
-        // The page answers osdReady once it painted at this size.
         _writer.Begin("osdPlaced");
         window.Pane.Post(_writer.End());
     }
 
-    // Bottom centre of the work area of the monitor with the mouse pointer, above the taskbar.
     private void PlaceOsd()
     {
         if (_osd is not { } window || _osdSize.IsEmpty)
@@ -713,8 +674,6 @@ internal sealed partial class TrayApp
         NativeUi.SetBounds(window.Handle, new Rectangle(area.Left + (area.Width - width) / 2, area.Bottom - margin - height, width, height));
     }
 
-    // The page faded out: cloak it but keep it painted, hide and suspend it after SuspendAfter, destroy it after
-    // DestroyAfter.
     private void HideOsd()
     {
         if (_osd is not { } window || !_osdShown)

@@ -1,10 +1,5 @@
 namespace WPods.Ui;
 
-/// <summary>
-/// The main window: no title bar or frame (the page draws its own), Windows 11 round corners and shadow by DWM,
-/// 400 DIPs wide, 480 to 960 DIPs tall, resizable vertically only from a thin strip at the top and bottom edge
-/// (the page covers everything else, so the strips are the only area that sees WM_NCHITTEST).
-/// </summary>
 internal sealed class MainWindow : Form
 {
     public const int WidthDip = 400;
@@ -31,10 +26,8 @@ internal sealed class MainWindow : Form
 
     public WebPane Pane { get; }
 
-    /// <summary>Close button, Alt+F4, the taskbar's Close or an outside WM_CLOSE: the app hides the window instead.</summary>
     public event Action? CloseRequested;
 
-    /// <summary>The user finished resizing; new height in DIPs.</summary>
     public event Action<double>? HeightChanged;
 
     private float DpiScale => NativeUi.GetDpiForWindow(Handle) / 96f;
@@ -50,7 +43,6 @@ internal sealed class MainWindow : Form
         }
     }
 
-    /// <summary>Destroys the window for real (exit, language switch, hidden too long).</summary>
     public void Destroy()
     {
         _destroying = true;
@@ -58,13 +50,8 @@ internal sealed class MainWindow : Form
         Dispose();
     }
 
-    /// <summary>Resizes to fit the page's content (DIPs, without the resize strips); see <see cref="SetHeightDip"/>.</summary>
     public void FitContentHeight(double contentDip) => SetHeightDip(contentDip + 2 * ResizeStripDip);
 
-    /// <summary>
-    /// Sets the window height in DIPs within the height limits and the work area, keeping the window's centre. Not saved
-    /// as the user's height.
-    /// </summary>
     public void SetHeightDip(double heightDip)
     {
         if (WindowState != FormWindowState.Normal)
@@ -94,7 +81,6 @@ internal sealed class MainWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // Only Destroy, Windows shutdown or Application.Exit really close it; TrayApp keeps using the window otherwise.
         if (!_destroying && e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall))
         {
             e.Cancel = true;
@@ -129,7 +115,6 @@ internal sealed class MainWindow : Form
         switch (m.Msg)
         {
             case NativeUi.WmNcCalcSize when m.WParam != 0:
-                // The whole window is client area.
                 m.Result = 0;
                 return;
             case NativeUi.WmNcHitTest:

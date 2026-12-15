@@ -23,8 +23,6 @@ internal static unsafe partial class Native
 
     public static readonly Guid RadioInterface = new("0850302A-B344-4FDA-9BE9-90576B8D46F0");
     public static readonly Guid HciEvent = new("FC240062-1541-49BE-B463-84C4DCD7BF7F");
-    // AAP service devnodes: Windows creates one per paired AirPods and radio, driver or not.
-    // The instance id ends in "&" + address + "_C...".
     public const string AapServicePrefix = @"BTHENUM\{74EC2172-0BAD-4D01-8F77-997B2BE0722A}";
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
@@ -52,10 +50,8 @@ internal static unsafe partial class Native
     [LibraryImport("kernel32.dll")]
     private static partial nint GetCurrentProcess();
 
-    /// <summary>False opts the process out of EcoQoS throttling; true lets Windows decide again.</summary>
     public static void SetSpeedThrottling(bool allowed)
     {
-        // ProcessPowerThrottling = 4. ControlMask 1 with StateMask 0 disables throttling; ControlMask 0 restores the default.
         var state = new PowerThrottlingState { Version = 1, ControlMask = allowed ? 0u : 1u, StateMask = 0 };
         if (!SetProcessInformation(GetCurrentProcess(), 4, ref state, (uint)sizeof(PowerThrottlingState)))
         {
@@ -63,13 +59,8 @@ internal static unsafe partial class Native
         }
     }
 
-    // CPU set IDs of the highest efficiency class (performance cores); null when every core has the same class.
     private static readonly uint[]? PerformanceCpuSets = ReadPerformanceCpuSets();
 
-    /// <summary>
-    /// True restricts every thread of the process without its own CPU sets (thread pool, ONNX Runtime and DeepFilter
-    /// workers) to performance cores; false lets Windows schedule them anywhere again. Nothing on CPUs without E-cores.
-    /// </summary>
     public static void SetPerformanceCoresOnly(bool on)
     {
         if (PerformanceCpuSets is not { } ids)
@@ -87,10 +78,6 @@ internal static unsafe partial class Native
         }
     }
 
-    /// <summary>
-    /// Makes the calling thread a real-time audio thread for its lifetime: MMCSS "Pro Audio" priority, no power
-    /// throttling, and performance cores only.
-    /// </summary>
     public static void MakeAudioThread()
     {
         uint taskIndex = 0;
@@ -98,7 +85,6 @@ internal static unsafe partial class Native
         {
             Log.Warn("native", $"MMCSS Pro Audio not set: Win32 error {Marshal.GetLastPInvokeError()}");
         }
-        // ThreadPowerThrottling = 3; ControlMask EXECUTION_SPEED with StateMask 0 = never throttled (HighQoS).
         var state = new PowerThrottlingState { Version = 1, ControlMask = 1, StateMask = 0 };
         if (!SetThreadInformation(GetCurrentThread(), 3, ref state, (uint)sizeof(PowerThrottlingState)))
         {
@@ -117,8 +103,6 @@ internal static unsafe partial class Native
         }
     }
 
-    // SYSTEM_CPU_SET_INFORMATION entries: Size u32 @0, Type u32 @4 (0 = CpuSetInformation), Id u32 @8,
-    // EfficiencyClass u8 @18 (higher = faster).
     private static uint[]? ReadPerformanceCpuSets()
     {
         GetSystemCpuSetInformation(null, 0, out uint length, 0, 0);
@@ -186,8 +170,6 @@ internal static unsafe partial class Native
     [LibraryImport("avrt.dll", EntryPoint = "AvSetMmThreadCharacteristicsW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint AvSetMmThreadCharacteristics(string taskName, ref uint taskIndex);
 
-    // ---- Configuration manager ----
-
     public const int CmNotifyFilterTypeDeviceInterface = 0;
     public const int CmNotifyFilterTypeDeviceHandle = 1;
     public const int CmNotifyFilterTypeDeviceInstance = 2;
@@ -200,8 +182,6 @@ internal static unsafe partial class Native
     public const int CmNotifyActionDeviceInstanceStarted = 8;
     public const int CmNotifyActionDeviceInstanceRemoved = 9;
 
-    // CM_NOTIFY_FILTER (x64): cbSize @0, Flags @4, FilterType @8, Reserved @12, union @16 (ClassGuid, hTarget or
-    // InstanceId[MAX_DEVICE_ID_LEN = 200 WCHAR]), 416 bytes.
     [StructLayout(LayoutKind.Explicit, Size = 416)]
     public struct CmNotifyFilter
     {
@@ -212,8 +192,6 @@ internal static unsafe partial class Native
         [FieldOffset(16)] public nint Handle;
     }
 
-    // CM_NOTIFY_EVENT_DATA (x64): FilterType @0, ClassGuid/EventGuid @8, SymbolicLink @24 (interface),
-    // NameOffset @24, DataSize @28, Data @32 (handle), InstanceId @8 (instance).
     public const int EventGuidOffset = 8;
     public const int SymbolicLinkOffset = 24;
     public const int EventDataSizeOffset = 28;
@@ -273,7 +251,6 @@ internal static unsafe partial class Native
         }
     }
 
-    /// <summary>Registers for custom events (HCI link changes) of the device at <paramref name="path"/>.</summary>
     public static nint RegisterHandleNotification(string path, nint context, delegate* unmanaged[Stdcall]<nint, nint, int, byte*, uint, uint> callback)
     {
         using SafeFileHandle handle = CreateFile(path, FileReadAttributes, FileShareReadWrite, 0, OpenExisting, 0, 0);
@@ -287,7 +264,6 @@ internal static unsafe partial class Native
             FilterType = CmNotifyFilterTypeDeviceHandle,
             Handle = handle.DangerousGetHandle(),
         };
-        // The handle may be closed once registration returns.
         return CM_Register_Notification(&filter, context, callback, out nint notify) == CrSuccess ? notify : 0;
     }
 
@@ -327,10 +303,6 @@ internal static unsafe partial class Native
     [LibraryImport("cfgmgr32.dll", EntryPoint = "CM_Get_DevNode_PropertyW")]
     private static partial uint CM_Get_DevNode_Property(uint devInst, in DevPropKey key, out uint type, byte* buffer, ref uint size, uint flags);
 
-    /// <summary>
-    /// Install date of the device's present BTHENUM\DEV_&lt;MAC&gt; entry; re-pairing creates a new entry and date.
-    /// With entries on several radios, uses the one of the connected radio; null when none applies or it has no date.
-    /// </summary>
     public static DateTime? GetDeviceInstallDate(ulong address)
     {
         List<uint> entries = GetPresentDevNodes($"BTHENUM\\DEV_{address:X12}\\");
@@ -350,7 +322,6 @@ internal static unsafe partial class Native
         return ReadFileTime(entry, FirstInstallDate) ?? ReadFileTime(entry, InstallDate);
     }
 
-    /// <summary>Whether any of the device's entries, present or not (one per radio used), has install date <paramref name="date"/>.</summary>
     public static bool HasDeviceEntryDated(ulong address, DateTime date)
     {
         foreach (string id in GetDeviceIds($"BTHENUM\\DEV_{address:X12}\\", CmGetIdListFilterEnumerator))
@@ -364,7 +335,6 @@ internal static unsafe partial class Native
         return false;
     }
 
-    /// <summary>Present BTHENUM instance ids starting with <paramref name="prefix"/>, ignoring case.</summary>
     public static List<string> GetPresentDeviceIds(string prefix) => GetDeviceIds(prefix, CmGetIdListFilterEnumerator | CmGetIdListFilterPresent);
 
     private static List<string> GetDeviceIds(string prefix, uint flags)
@@ -417,7 +387,6 @@ internal static unsafe partial class Native
         return devNodes;
     }
 
-    // The entry whose grandparent (entry, BTHBRB bus, radio) is the radio the device is connected through.
     private static uint? GetConnectedEntry(ulong address, List<uint> entries)
     {
         foreach (string path in GetInterfaces(RadioInterface))
@@ -481,10 +450,6 @@ internal static unsafe partial class Native
         return CM_Register_Notification(&filter, context, callback, out nint notify) == CrSuccess ? notify : 0;
     }
 
-    /// <summary>
-    /// Registers for events of every device instance (ALL_DEVICE_INSTANCES requires an empty instance id).
-    /// Callers filter by the id at <see cref="InstanceIdOffset"/>.
-    /// </summary>
     public static nint RegisterDeviceInstanceNotification(nint context, delegate* unmanaged[Stdcall]<nint, nint, int, byte*, uint, uint> callback)
     {
         var filter = new CmNotifyFilter
@@ -495,8 +460,6 @@ internal static unsafe partial class Native
         };
         return CM_Register_Notification(&filter, context, callback, out nint notify) == CrSuccess ? notify : 0;
     }
-
-    // ---- Bluetooth (BluetoothApis.dll) ----
 
     [StructLayout(LayoutKind.Sequential)]
     public struct BluetoothDeviceInfo
@@ -517,10 +480,8 @@ internal static unsafe partial class Native
     [LibraryImport("BluetoothApis.dll")]
     private static partial uint BluetoothGetRadioInfo(nint radio, byte* info);
 
-    /// <summary>This PC's own Bluetooth address; 0 without a radio.</summary>
     public static ulong GetRadioAddress()
     {
-        // BLUETOOTH_RADIO_INFO: size (4 + 4 padding), address (8), name (248 characters), class, versions.
         const int size = 520;
         uint parameters = sizeof(uint);
         nint find = BluetoothFindFirstRadio(parameters, out nint radio);
@@ -554,7 +515,6 @@ internal static unsafe partial class Native
     [LibraryImport("BluetoothApis.dll")]
     public static partial uint BluetoothSetServiceState(nint radio, in BluetoothDeviceInfo info, in Guid service, uint flags);
 
-    /// <summary>Finds a paired device on any radio without paging; on success the caller must close <paramref name="radio"/>.</summary>
     public static bool TryFindPairedDevice(ulong address, out nint radio, out BluetoothDeviceInfo info)
     {
         info = default;
@@ -588,8 +548,6 @@ internal static unsafe partial class Native
         }
     }
 
-    // ---- DPAPI ----
-
     private struct DataBlob
     {
         public uint Size;
@@ -606,7 +564,6 @@ internal static unsafe partial class Native
 
     private const uint CryptProtectUiForbidden = 0x1;
 
-    /// <summary>DPAPI (CurrentUser) protect or unprotect; null on failure.</summary>
     public static byte[]? Dpapi(ReadOnlySpan<byte> data, bool protect)
     {
         fixed (byte* p = data)
@@ -627,8 +584,6 @@ internal static unsafe partial class Native
         }
     }
 
-    // ---- wpods_native.dll ----
-
     [LibraryImport("wpods_native.dll")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     public static partial int wpn_bt_disconnect_audio(ulong btAddress);
@@ -644,8 +599,6 @@ internal static unsafe partial class Native
     [LibraryImport("wpods_native.dll")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     public static partial void wpn_fp_set_ftz_daz();
-
-    // LC3 (HD voice): mono float PCM in [-1, 1] at pcmRate; a null frame conceals a lost one.
 
     [LibraryImport("wpods_native.dll")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
@@ -670,9 +623,6 @@ internal static unsafe partial class Native
     [LibraryImport("wpods_native.dll")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     public static partial void wpn_lc3_encoder_free(nint encoder);
-
-    // Loopback capture (HD voice downlink): what Windows plays to a pair, mono float 48 kHz.
-    // Read returns samples, 0 after timeoutMs without audio, or a negative HRESULT (reopen).
 
     [LibraryImport("wpods_native.dll")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]

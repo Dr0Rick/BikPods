@@ -16,25 +16,18 @@ internal enum UpdateStatus : byte
     Idle = 0,
     Checking = 1,
     Downloading = 2,
-    /// <summary>Downloaded and verified; installs at the next start of the app or the service, or on "Update now".</summary>
     Ready = 3,
-    /// <summary>Setup is starting; the service and the app close and come back.</summary>
     Installing = 4,
 }
 
-/// <summary>
-/// Checks the latest GitHub release, downloads Setup only when its SHA-256 matches GitHub's digest, and installs it
-/// silently as SYSTEM at the next service or app start, or at once on "Update now".
-/// </summary>
 internal sealed class Updater : IDisposable
 {
     private const string LatestRelease = "https://api.github.com/repos/FPNDev/wpods/releases/latest";
     private const string AssetName = "WPods-Setup.exe";
-    private const string StagedValue = "UpdateStaged";      // "version|file|sha256"
-    private const string AttemptsValue = "UpdateAttempts";  // "version|count"
-    private const string RelaunchValue = "RelaunchSessions"; // session ids where the app ran, "1,2"
+    private const string StagedValue = "UpdateStaged";
+    private const string AttemptsValue = "UpdateAttempts";
+    private const string RelaunchValue = "RelaunchSessions";
     private const int MaxAttempts = 3;
-    // A failed check (e.g. no network yet at Windows start) is retried after RetryDelay.
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(5);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(5);
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Brand.Name, "updates");
@@ -73,7 +66,6 @@ internal sealed class Updater : IDisposable
 
     public static Version Current { get; } = Trim(typeof(Updater).Assembly.GetName().Version ?? new Version(0, 0, 0));
 
-    /// <summary>Auto-install new versions (Setup's checkbox, then the app's switch); on when not set.</summary>
     public static bool Auto
     {
         get => Brand.UpdatesEnabled && (Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("AutoUpdate") is not int v || v != 0);
@@ -84,7 +76,6 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    /// <summary>Update state for the app; Error is "" or D1-D3.</summary>
     public (UpdateStatus Status, bool Auto, bool Checked, Version? Available, string? NotesUrl, string Error) State
     {
         get
@@ -109,14 +100,12 @@ internal sealed class Updater : IDisposable
 
     public void CheckNow() => _ = RunAsync();
 
-    /// <summary>"Update now": downloads if needed and installs at once (Bluetooth pauses for a few seconds).</summary>
     public void UpdateNow()
     {
         _now = true;
         _ = RunAsync();
     }
 
-    /// <summary>Installs a downloaded update when the app starts; the app closes for Setup and is reopened.</summary>
     public void AppStarted()
     {
         if (Staged() is { } staged && staged.Version > Current && AttemptsFor(staged.Version) < MaxAttempts)
@@ -132,10 +121,6 @@ internal sealed class Updater : IDisposable
         _http.Dispose();
     }
 
-    /// <summary>
-    /// Installs a newer staged update at service start; true means the adapter must not be taken over meanwhile.
-    /// <paramref name="failed"/> runs on a thread-pool thread when Setup ends without replacing this service.
-    /// </summary>
     public static bool InstallStagedAtStart(Action failed)
     {
         if (!Brand.UpdatesEnabled || Staged() is not { } staged)
@@ -154,7 +139,6 @@ internal sealed class Updater : IDisposable
             Log.Warn("update", $"{staged.Version} failed to install {MaxAttempts} times; not trying again until a newer release");
             return false;
         }
-        // The app may already run (e.g. a service restart): it closes on "updating" and is reopened afterwards.
         RecordAppSessions();
         return Launch(staged, appRunning: false, () =>
         {
@@ -163,7 +147,6 @@ internal sealed class Updater : IDisposable
         });
     }
 
-    /// <summary>Reopens the app in the sessions it ran in before it closed for Setup.</summary>
     public static void RelaunchApp()
     {
         string? sessions;
@@ -181,7 +164,6 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    // One run at a time: check, download when auto-update is on or on "Update now", install at once only for the latter.
     private async Task RunAsync()
     {
         if (!Brand.UpdatesEnabled)
@@ -207,7 +189,6 @@ internal sealed class Updater : IDisposable
             catch (Exception e) when (_now && Staged() is { } offline && offline.Version > Current && e is HttpRequestException
                 or TaskCanceledException or IOException or JsonException or KeyNotFoundException or InvalidOperationException)
             {
-                // "Update now" without a working check (e.g. offline): the verified update already downloaded installs.
                 Log.Warn("update", $"check failed ({e.GetType().Name}: {e.Message}); installing the downloaded {offline.Version}");
                 lock (_lock)
                 {
@@ -234,7 +215,6 @@ internal sealed class Updater : IDisposable
                 Log.Info("update", $"{version} ready; installs the next time {Brand.Name} starts");
                 return;
             }
-            // Where the app runs is recorded before it hears "installing" (it closes at once).
             RecordAppSessions();
             SetStatus(UpdateStatus.Installing);
             if (!Launch(staged, appRunning: true, SetupFailed))
@@ -267,7 +247,6 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    // "Update now" did not install: the staged update stays for the next try, and the app that closed is reopened.
     private void SetupFailed()
     {
         Log.Warn("update", "the update was not installed");
@@ -290,7 +269,6 @@ internal sealed class Updater : IDisposable
         using HttpResponseMessage response = await _http.SendAsync(request).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.NotModified or HttpStatusCode.NotFound)
         {
-            // Same answer as last time, or the project has no release yet.
             lock (_lock)
             {
                 _checked = true;
@@ -300,7 +278,6 @@ internal sealed class Updater : IDisposable
         response.EnsureSuccessStatusCode();
         using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
         JsonElement root = doc.RootElement;
-        // Tags are vR.Major.Minor.
         string tag = root.GetProperty("tag_name").GetString() ?? "";
         if (!Version.TryParse(tag.TrimStart('v'), out Version? version))
         {
@@ -310,7 +287,6 @@ internal sealed class Updater : IDisposable
         version = Trim(version);
         if (Staged() is { } staged && staged.Version > version)
         {
-            // The release it came from was withdrawn: it must not install.
             Log.Info("update", $"staged {staged.Version} is newer than the latest release {version}; removed");
             ClearStaged();
         }
@@ -340,7 +316,6 @@ internal sealed class Updater : IDisposable
         Log.Info("update", $"check: latest {version}, installed {Current}, asset {(assetUrl is null ? "missing" : "found")}");
     }
 
-    // Downloads and verifies the Setup of `version`; null (and the error set) when that fails.
     private async Task<(Version Version, string File, string Sha256)?> DownloadAsync(Version version)
     {
         string? url;
@@ -350,7 +325,6 @@ internal sealed class Updater : IDisposable
             url = _assetUrl;
             digest = _digest;
         }
-        // GitHub reports "sha256:<hex>" for release assets. No digest, no install. HTTPS only.
         if (url is null || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || digest is null || !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
         {
             Log.Warn("update", $"download refused: url {url ?? "missing"}, digest {digest ?? "missing"}");
@@ -382,8 +356,6 @@ internal sealed class Updater : IDisposable
         return (version, file, expected);
     }
 
-    // The file stays open with read-only sharing from the hash check until Setup runs, so it cannot be swapped.
-    // `failed` runs on a thread-pool thread when Setup ends with this service still running.
     private static bool Launch((Version Version, string File, string Sha256) staged, bool appRunning, Action failed)
     {
         try
@@ -435,7 +407,6 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    // The sessions the app runs in: the new service reopens it there.
     private static void RecordAppSessions()
     {
         var sessions = new List<int>();
@@ -453,7 +424,6 @@ internal sealed class Updater : IDisposable
         key.SetValue(RelaunchValue, string.Join(',', sessions));
     }
 
-    // The app closes when it sees the Installing state; waits up to 10 s for that.
     private static void WaitForAppsToClose()
     {
         for (int i = 0; i < 100; i++)
@@ -489,11 +459,9 @@ internal sealed class Updater : IDisposable
         using RegistryKey key = Registry.LocalMachine.CreateSubKey(RadioDriver.StateKey);
         key.DeleteValue(StagedValue, throwOnMissingValue: false);
         key.DeleteValue(AttemptsValue, throwOnMissingValue: false);
-        // Nothing is staged now: every Setup file goes.
         RemoveLeftovers();
     }
 
-    // Deletes Setup files other than the staged one; a running one stays until it has exited.
     private static void RemoveLeftovers()
     {
         if (!FolderIsOwn())
@@ -519,7 +487,6 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    // The Setup that installed this version may still be finishing: its file goes once every Setup there has exited.
     private static void RemoveAfterSetup()
     {
         foreach (Process p in Process.GetProcesses())
@@ -533,7 +500,7 @@ internal sealed class Updater : IDisposable
                 }
                 catch (Exception e) when (e is Win32Exception or InvalidOperationException)
                 {
-                    continue; // protected or already gone
+                    continue;
                 }
                 if (path is not null && path.StartsWith(Folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 {
@@ -544,10 +511,6 @@ internal sealed class Updater : IDisposable
         RemoveLeftovers();
     }
 
-    /// <summary>
-    /// Limits %ProgramData%\WPods to SYSTEM and Administrators (users read only), without ProgramData's inheritance,
-    /// which lets any user plant a link that would redirect this service's deletes. A link in its place is left alone.
-    /// </summary>
     public static void ProtectDataFolder()
     {
         try
@@ -574,7 +537,6 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    // The update folder and its parent are real folders, not links: only then are files in it deleted.
     private static bool FolderIsOwn()
     {
         foreach (string dir in (string[])[Path.GetDirectoryName(Folder)!, Folder])
@@ -588,8 +550,6 @@ internal sealed class Updater : IDisposable
         return true;
     }
 
-    // %ProgramData%\WPods\updates readable and writable only by SYSTEM and Administrators (other users could otherwise
-    // create files there). A folder someone else made first is replaced; a link there is removed (only the link).
     private static void PrepareFolder()
     {
         var sid = (WellKnownSidType t) => new SecurityIdentifier(t, null);

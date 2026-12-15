@@ -3,22 +3,12 @@ using System.Runtime.InteropServices.Marshalling;
 
 namespace WPods.Core;
 
-/// <summary>
-/// Default-output follow: with several AirPods pairs linked, the session goes to the pair that is the default Windows
-/// playback device (wpods_native wpn_audio_is_default_output: the default console render endpoint's container ID
-/// equals the pair's Bluetooth devnode container ID) and switches when Windows switches. A default output that is not
-/// a linked pair keeps the current session; a pair the user disconnected is never attached
-/// (<see cref="ConnectionManager.FollowDefaultOutputAsync"/>). Never pages. The IMMNotificationClient callback only
-/// flags the change and starts one thread-pool worker, which waits <see cref="CoalesceDelay"/> (Windows raises one
-/// callback per role for each change) and then decides once. Create before <see cref="ConnectionManager.Start"/>;
-/// dispose on exit (same thread).
-/// </summary>
 public sealed partial class DefaultOutputWatcher : IDisposable
 {
     private const int ClsctxInprocServer = 0x1;
-    private const int RenderFlow = 0; // eRender
-    private const int ConsoleRole = 0; // eConsole
-    private const int MultimediaRole = 1; // eMultimedia
+    private const int RenderFlow = 0;
+    private const int ConsoleRole = 0;
+    private const int MultimediaRole = 1;
 
     private static readonly TimeSpan CoalesceDelay = TimeSpan.FromMilliseconds(250);
     private static readonly Guid MmDeviceEnumeratorClass = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -26,10 +16,8 @@ public sealed partial class DefaultOutputWatcher : IDisposable
 
     private readonly ConnectionManager _connections;
     private readonly Lock _lock = new();
-    // Set by the constructor.
     private unsafe void* _enumerator;
     private unsafe void* _client;
-    // Under _lock.
     private bool _pending;
     private bool _running;
     private bool _disposed;
@@ -45,7 +33,6 @@ public sealed partial class DefaultOutputWatcher : IDisposable
             return;
         }
         void* client = ComInterfaceMarshaller<IMMNotificationClient>.ConvertToUnmanaged(new NotificationClient(this));
-        // IMMDeviceEnumerator::RegisterEndpointNotificationCallback
         hr = ((delegate* unmanaged<void*, void*, int>)Slot(enumerator, 6))(enumerator, client);
         if (hr < 0)
         {
@@ -73,18 +60,15 @@ public sealed partial class DefaultOutputWatcher : IDisposable
         {
             return;
         }
-        // IMMDeviceEnumerator::UnregisterEndpointNotificationCallback
         int hr = ((delegate* unmanaged<void*, void*, int>)Slot(_enumerator, 7))(_enumerator, _client);
         ComInterfaceMarshaller<IMMNotificationClient>.Free(_client);
         Release(_enumerator);
         Log.Info("follow", $"stopped, unregister 0x{hr:X8}");
     }
 
-    /// <summary>1 if the pair is the default console render endpoint, 0 if not, &lt;0 HRESULT. Synchronous; not on the UI thread.</summary>
     [LibraryImport("wpods_native.dll")]
     internal static partial int wpn_audio_is_default_output(ulong btAddress);
 
-    // On an audio service thread: flag and return at once.
     private void OnDefaultDeviceChanged(int flow, int role)
     {
         if (flow != RenderFlow || (role != ConsoleRole && role != MultimediaRole))
@@ -119,7 +103,6 @@ public sealed partial class DefaultOutputWatcher : IDisposable
         }
         finally
         {
-            // A change that came after the last pass (or after a failed one) starts a new worker.
             bool again;
             lock (_lock)
             {
@@ -185,7 +168,6 @@ public sealed partial class DefaultOutputWatcher : IDisposable
     [LibraryImport("ole32.dll")]
     private static unsafe partial int CoCreateInstance(in Guid classId, void* outer, int context, in Guid interfaceId, void** instance);
 
-    // PROPERTYKEY, passed by value; never read.
     internal readonly struct PropertyKey
     {
         public Guid FormatId { get; init; }

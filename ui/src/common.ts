@@ -6,7 +6,6 @@ const setVisible = (visible: boolean): void => {
   document.body.classList.toggle('is-hidden', !visible);
 };
 
-/** `relabel` receives a "labels" message to re-render once the language's hyphenation patterns have loaded. */
 export const applyCommon = <T extends HostToMain | HostToPopup | HostToOsd>(
   msg: T,
   relabel: (msg: T) => void,

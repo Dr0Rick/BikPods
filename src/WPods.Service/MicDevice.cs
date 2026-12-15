@@ -8,29 +8,18 @@ using Microsoft.Win32;
 
 namespace WPods.Service;
 
-/// <summary>
-/// The WPods microphone: a virtual USB Audio Class 1 capture device (mono 48 kHz 16-bit) for Windows' usbaudio driver,
-/// named "&lt;terminal&gt; (&lt;product&gt;)" = "Headset (A2DP, &lt;AirPods name&gt;)", or "Headset (HD, ...)" for a model
-/// without the stereo mic, whose mic is HD voice. The serial comes from the pair's address, so each pair has its own
-/// endpoint. SET_INTERFACE 1 alt 1/0 = an app started/stopped recording.
-/// </summary>
 internal sealed unsafe partial class MicDevice
 {
     public const ushort Vid = 0x1209;
-    // pid.codes shared test PID.
     public const ushort Pid = 0x0001;
     private const int Rate = 48000;
 
     private readonly Dictionary<byte, byte[]> _strings = [];
-    // Peaks of Push and Fill, which run on different threads.
     private readonly Lock _pcmLock = new();
-    // The shared jitter buffer (wpods_native jitter.cpp: playout by the AirPods' clock, concealment). One for the
-    // service's lifetime: a mic is made per attach, and only one is attached at a time.
     private static readonly nint Jitter = wpn_jitter_create(&OnJitterLog, 0);
     private volatile bool _capturing;
     private int _peakIn;
     private int _peakOut;
-    // Feature unit 2 as Windows set it: mute, and volume in 1/256 dB (-60..0 dB) with its linear gain.
     private const short MinVolume = -60 * 256;
     private volatile bool _muted;
     private short _volume;
@@ -53,18 +42,18 @@ internal sealed unsafe partial class MicDevice
         _strings[4] = UsbIp.StringDescriptor("Headset");
         var b = new List<byte>();
         void A(params byte[] x) => b.AddRange(x);
-        A(9, 0x02, 0, 0, 2, 1, 0, 0x80, 50);                        // configuration: 2 interfaces, bus powered
-        A(9, 0x04, 0, 0, 0, 0x01, 0x01, 0x00, 0);                    // AC interface 0
-        A(9, 0x24, 0x01, 0x00, 0x01, 39, 0, 1, 1);                   // AC header, wTotalLength 9+12+9+9 = 39, AS interface 1
-        A(12, 0x24, 0x02, 1, 0x01, 0x02, 0, 1, 0x00, 0x00, 0, 4);    // input terminal 1: microphone, mono, iTerminal 4
-        A(9, 0x24, 0x03, 3, 0x01, 0x01, 0, 2, 0);                    // output terminal 3: USB streaming, source FU 2
-        A(9, 0x24, 0x06, 2, 1, 1, 0x03, 0x00, 0);                    // feature unit 2: mute + volume, source IT 1
-        A(9, 0x04, 1, 0, 0, 0x01, 0x02, 0x00, 0);                    // AS interface 1 alt 0 (zero bandwidth)
-        A(9, 0x04, 1, 1, 1, 0x01, 0x02, 0x00, 0);                    // AS interface 1 alt 1
-        A(7, 0x24, 0x01, 3, 1, 0x01, 0x00);                          // AS general: terminal link 3, PCM
-        A(11, 0x24, 0x02, 1, 1, 2, 16, 1, 0x80, 0xBB, 0x00);         // format type I: mono, 2 bytes, 16 bits, 48000 Hz
-        A(9, 0x05, 0x81, 0x0D, 96, 0, 1, 0, 0);                      // iso IN endpoint 1, synchronous, 96 bytes every 1 ms
-        A(7, 0x25, 0x01, 0x01, 0, 0, 0);                             // CS endpoint: sampling frequency control
+        A(9, 0x02, 0, 0, 2, 1, 0, 0x80, 50);
+        A(9, 0x04, 0, 0, 0, 0x01, 0x01, 0x00, 0);
+        A(9, 0x24, 0x01, 0x00, 0x01, 39, 0, 1, 1);
+        A(12, 0x24, 0x02, 1, 0x01, 0x02, 0, 1, 0x00, 0x00, 0, 4);
+        A(9, 0x24, 0x03, 3, 0x01, 0x01, 0, 2, 0);
+        A(9, 0x24, 0x06, 2, 1, 1, 0x03, 0x00, 0);
+        A(9, 0x04, 1, 0, 0, 0x01, 0x02, 0x00, 0);
+        A(9, 0x04, 1, 1, 1, 0x01, 0x02, 0x00, 0);
+        A(7, 0x24, 0x01, 3, 1, 0x01, 0x00);
+        A(11, 0x24, 0x02, 1, 1, 2, 16, 1, 0x80, 0xBB, 0x00);
+        A(9, 0x05, 0x81, 0x0D, 96, 0, 1, 0, 0);
+        A(7, 0x25, 0x01, 0x01, 0, 0, 0);
         Config = [.. b];
         BinaryPrimitives.WriteUInt16LittleEndian(Config.AsSpan(2), (ushort)Config.Length);
     }
@@ -72,23 +61,17 @@ internal sealed unsafe partial class MicDevice
     public ulong Address { get; }
     public string Name { get; }
     public bool Hd { get; }
-    /// <summary>The USB product string: "A2DP, name" or "HD, name".</summary>
     public string Product { get; }
     public string Serial { get; }
     public byte[] Device { get; }
     public byte[] Config { get; }
 
-    /// <summary>Raised on the URB loop thread when an app starts (true) or stops (false) recording.</summary>
     public event Action<bool>? CaptureChanged;
 
     public bool Capturing => _capturing;
 
     public static string SerialOf(ulong address) => $"WPODS{address:X12}";
 
-    /// <summary>
-    /// Queues PCM from the app (mono 48 kHz s16le) whose first sample is at <paramref name="position"/> on the AirPods'
-    /// clock. Dropped while no app records.
-    /// </summary>
     public void Push(long position, ReadOnlySpan<byte> pcm)
     {
         if (!_capturing)
@@ -109,7 +92,6 @@ internal sealed unsafe partial class MicDevice
         }
     }
 
-    /// <summary>Serves usbaudio's requests on the caller's thread until the connection ends.</summary>
     public void Serve(TcpClient client)
     {
         NetworkStream s = client.GetStream();
@@ -132,14 +114,13 @@ internal sealed unsafe partial class MicDevice
                     WaitUntil(job.Due);
                     if (!pending.TryRemove(job.Seq, out _))
                     {
-                        continue; // unlinked
+                        continue;
                     }
                     Send(UsbIp.RetIso(job.Seq, 0, StartFrameOf(job.Packets), job.Descriptors, job.Packets, isIn: true, Fill(job.Descriptors, job.Packets)));
                 }
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
-                // Connection closed.
             }
         }) { IsBackground = true, Name = "mic iso", Priority = ThreadPriority.Highest };
         pacer.Start();
@@ -209,8 +190,6 @@ internal sealed unsafe partial class MicDevice
         }
     }
 
-    // The frame a transfer that just ended started in, as a host controller reports it (frame numbers: see
-    // IsoPipe.NowFrame); usbaudio dates captured audio by it (an echoed 0 makes recordings empty).
     private static uint StartFrameOf(int packets) => (uint)(IsoPipe.NowFrame() - packets);
 
     private static void WaitUntil(long due)
@@ -222,13 +201,10 @@ internal sealed unsafe partial class MicDevice
             {
                 return;
             }
-            // With 1 ms timer resolution, sleeping the last millisecond overshoots by under 1 ms, which the host's
-            // request queue absorbs; spinning would cost CPU.
             Thread.Sleep((int)Math.Max(1, left * 1000 / Stopwatch.Frequency));
         }
     }
 
-    // One iso IN transfer: every packet full (its CMD length) with PCM from the jitter buffer.
     private IsoResult Fill(byte[] descriptors, int packets)
     {
         var offsets = new int[packets];
@@ -262,10 +238,8 @@ internal sealed unsafe partial class MicDevice
         return new IsoResult(data, offsets, actual, new int[packets]);
     }
 
-    // Windows' mute and input volume for this mic (feature unit 2), applied to every sample sent.
     private short Scale(short s) => _muted ? (short)0 : _gain == 1f ? s : (short)(s * _gain);
 
-    // The jitter buffer's once-a-minute summary while dropouts happen, on the pulling thread.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void OnJitterLog(nint context, char* line) => Log.Info("mic", new string(line));
 
@@ -300,7 +274,6 @@ internal sealed unsafe partial class MicDevice
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     private static partial void wpn_jitter_get_stats(nint jitter, wpn_jitter_stats* stats);
 
-    // Returns (data, status): status 0 = OK, -32 = stall.
     private (byte[]? Data, int Status) Control(ReadOnlySpan<byte> setup, byte[] outData)
     {
         byte rt = setup[0];
@@ -353,7 +326,6 @@ internal sealed unsafe partial class MicDevice
         int recipient = rt & 0x1F;
         if (recipient == 0x02 && (value >> 8) == 0x01 && (byte)index == 0x81)
         {
-            // Endpoint sampling frequency: only 48 kHz.
             if (req == 0x01)
             {
                 int rate = outData.Length >= 3 ? outData[0] | (outData[1] << 8) | (outData[2] << 16) : 0;
@@ -370,7 +342,6 @@ internal sealed unsafe partial class MicDevice
         }
         if (recipient == 0x01 && (index >> 8) == 2)
         {
-            // Feature unit 2: mute, and volume -60..0 dB in 1 dB steps.
             int selector = value >> 8;
             if (selector == 1)
             {
@@ -433,14 +404,9 @@ internal sealed unsafe partial class MicDevice
         CaptureChanged?.Invoke(now);
     }
 
-    /// <summary>
-    /// Forgets Windows' device nodes of the mic with <paramref name="serial"/>, so the next attach gets a fresh endpoint
-    /// with the new name instead of Windows' cached one.
-    /// </summary>
     public static void ForgetDevnodes(string serial)
     {
         string parent = $@"{UsbDevice}\{serial}";
-        // The detach is not instant: wait until Windows has unplugged the device (only hidden nodes are forgotten).
         for (int i = 0; i < 30 && RadioDriver.IsPresent(parent); i++)
         {
             Thread.Sleep(100);
@@ -449,7 +415,6 @@ internal sealed unsafe partial class MicDevice
         Log.Info("mic", $"forgot {removed} device nodes of {parent}");
     }
 
-    /// <summary>Forgets every pair's mic devnodes; WPods serials only, as other devices may share the test ID.</summary>
     public static void ForgetAllDevnodes()
     {
         using RegistryKey? key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\" + UsbDevice);
