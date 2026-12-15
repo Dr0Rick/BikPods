@@ -42,9 +42,9 @@ namespace WPods.Service;
 /// </summary>
 internal static class Protocol
 {
-    public const string AapPipe = "WPods.Aap";
-    public const string MicPipe = "WPods.Mic";
-    public const string StatusPipe = "WPods.Service";
+    public const string AapPipe = Brand.Name + ".Aap";
+    public const string MicPipe = Brand.Name + ".Mic";
+    public const string StatusPipe = Brand.Name + ".Service";
 
     public const byte AapData = 0x00;
     public const byte AapEnded = 0x01;

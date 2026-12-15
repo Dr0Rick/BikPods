@@ -10,5 +10,12 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Product>BikPods</Product>
+    <Company>Bikrant</Company>
+    <Copyright>Copyright (C) 2026 fpndev (WPods). Modified 2026 by Bikrant.</Copyright>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)src\Brand.cs" Link="Brand.cs" />
+  </ItemGroup>
 </Project>

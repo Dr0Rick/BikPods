@@ -4,7 +4,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>WPods.Service</AssemblyName>
+    <AssemblyName>BikPods.Service</AssemblyName>
     <RootNamespace>WPods.Service</RootNamespace>
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>

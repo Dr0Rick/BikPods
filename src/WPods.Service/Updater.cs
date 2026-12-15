@@ -37,7 +37,7 @@ internal sealed class Updater : IDisposable
     // A failed check (e.g. no network yet at Windows start) is retried after RetryDelay.
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(5);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(5);
-    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WPods", "updates");
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Brand.Name, "updates");
 
     private readonly Action _changed;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
@@ -57,7 +57,7 @@ internal sealed class Updater : IDisposable
     public Updater(Action changed)
     {
         _changed = changed;
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WPods", Current.ToString(3)));
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue(Brand.Name, Current.ToString(3)));
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         if (Staged() is { } staged && staged.Version > Current)
         {
@@ -68,7 +68,7 @@ internal sealed class Updater : IDisposable
         {
             _error = "D3";
         }
-        _timer = new Timer(_ => _ = RunAsync(), null, TimeSpan.Zero, CheckInterval);
+        _timer = new Timer(_ => _ = RunAsync(), null, Brand.UpdatesEnabled ? TimeSpan.Zero : Timeout.InfiniteTimeSpan, CheckInterval);
     }
 
     public static Version Current { get; } = Trim(typeof(Updater).Assembly.GetName().Version ?? new Version(0, 0, 0));
@@ -76,7 +76,7 @@ internal sealed class Updater : IDisposable
     /// <summary>Auto-install new versions (Setup's checkbox, then the app's switch); on when not set.</summary>
     public static bool Auto
     {
-        get => Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("AutoUpdate") is not int v || v != 0;
+        get => Brand.UpdatesEnabled && (Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey)?.GetValue("AutoUpdate") is not int v || v != 0);
         set
         {
             using RegistryKey key = Registry.LocalMachine.CreateSubKey(RadioDriver.StateKey);
@@ -138,7 +138,7 @@ internal sealed class Updater : IDisposable
     /// </summary>
     public static bool InstallStagedAtStart(Action failed)
     {
-        if (Staged() is not { } staged)
+        if (!Brand.UpdatesEnabled || Staged() is not { } staged)
         {
             return false;
         }
@@ -176,7 +176,7 @@ internal sealed class Updater : IDisposable
         {
             if (uint.TryParse(s, CultureInfo.InvariantCulture, out uint session))
             {
-                SessionLauncher.Start(session, Path.Combine(AppContext.BaseDirectory, "WPods.exe"));
+                SessionLauncher.Start(session, Path.Combine(AppContext.BaseDirectory, Brand.Name + ".exe"));
             }
         }
     }
@@ -184,6 +184,10 @@ internal sealed class Updater : IDisposable
     // One run at a time: check, download when auto-update is on or on "Update now", install at once only for the latter.
     private async Task RunAsync()
     {
+        if (!Brand.UpdatesEnabled)
+        {
+            return;
+        }
         lock (_lock)
         {
             if (_working)
@@ -227,7 +231,7 @@ internal sealed class Updater : IDisposable
             }
             if (!_now)
             {
-                Log.Info("update", $"{version} ready; installs the next time WPods starts");
+                Log.Info("update", $"{version} ready; installs the next time {Brand.Name} starts");
                 return;
             }
             // Where the app runs is recorded before it hears "installing" (it closes at once).
@@ -435,7 +439,7 @@ internal sealed class Updater : IDisposable
     private static void RecordAppSessions()
     {
         var sessions = new List<int>();
-        foreach (Process p in Process.GetProcessesByName("WPods"))
+        foreach (Process p in Process.GetProcessesByName(Brand.Name))
         {
             using (p)
             {
@@ -454,7 +458,7 @@ internal sealed class Updater : IDisposable
     {
         for (int i = 0; i < 100; i++)
         {
-            Process[] left = Process.GetProcessesByName("WPods");
+            Process[] left = Process.GetProcessesByName(Brand.Name);
             foreach (Process p in left)
             {
                 p.Dispose();

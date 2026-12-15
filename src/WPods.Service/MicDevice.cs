@@ -47,7 +47,7 @@ internal sealed unsafe partial class MicDevice
         Product = (hd ? "HD, " : "A2DP, ") + (name.Length > 100 ? name[..100] : name);
         Device = [18, 0x01, 0x10, 0x01, 0x00, 0x00, 0x00, 64, unchecked((byte)Vid), Vid >> 8, unchecked((byte)Pid), Pid >> 8, 0x00, 0x01, 1, 2, 3, 1];
         _strings[0] = UsbIp.EnglishLanguages;
-        _strings[1] = UsbIp.StringDescriptor("WPods");
+        _strings[1] = UsbIp.StringDescriptor(Brand.Name);
         _strings[2] = UsbIp.StringDescriptor(Product);
         _strings[3] = UsbIp.StringDescriptor(Serial);
         _strings[4] = UsbIp.StringDescriptor("Headset");

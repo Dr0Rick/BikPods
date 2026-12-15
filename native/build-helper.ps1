@@ -1,4 +1,4 @@
-# Builds wpods_native.dll (x64, MSVC /O2 /guard:cf, C++/WinRT from Windows SDK 10.0.28000.0, hybrid CRT: static vcruntime + system UCRT).
+# Builds wpods_native.dll (x64, MSVC /O2 /guard:cf, C++/WinRT from the Windows SDK, hybrid CRT: static vcruntime + system UCRT).
 # Compiles the pinned liblc3 release into it (LC3 codec, wrapped by helper\lc3.cpp).
 # Output: .build\native\bin\wpods_native.dll (import lib: .build\native\obj\helper\wpods_native.lib)
 $ErrorActionPreference = 'Stop'
@@ -6,7 +6,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\common.ps1"
 
-$Sdk = '10.0.28000.0'
+# The newest installed Windows SDK with C++/WinRT (upstream builds with 10.0.28000.0; 10.0.26100.0 has every API used here).
+$Sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Directory |
+    Where-Object { (Test-Path "$($_.FullName)\cppwinrt\winrt\base.h") -and [version]$_.Name -ge [version]'10.0.26100.0' } |
+    Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty Name
+if (-not $Sdk) {
+    throw 'Windows SDK 10.0.26100.0 or later with C++/WinRT not found'
+}
 
 $Lc3Version = '1.1.3'
 $Lc3Url = "https://github.com/google/liblc3/archive/refs/tags/v$Lc3Version.tar.gz"

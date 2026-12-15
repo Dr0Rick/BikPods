@@ -2,11 +2,11 @@ using Microsoft.Win32;
 
 namespace WPods.Core;
 
-/// <summary>"Start with Windows": HKCU Run value WPods = "&lt;exe&gt;" --startup.</summary>
+/// <summary>"Start with Windows": HKCU Run value BikPods = "&lt;exe&gt;" --startup.</summary>
 public static class StartupRegistration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "WPods";
+    private const string ValueName = Brand.Name;
 
     public static bool IsEnabled()
     {

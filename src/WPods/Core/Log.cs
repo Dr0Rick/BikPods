@@ -28,15 +28,15 @@ internal static class Log
     // Set after every enqueue; an entry added during a drain leaves it set, so the next round writes it.
     private static readonly AutoResetEvent Pending = new(initialState: false);
     private static readonly Lock WriteLock = new();
-    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WPods", "logs");
-    private static readonly string FilePath = Path.Combine(Folder, "wpods.log");
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Brand.Name, "logs");
+    private static readonly string FilePath = Path.Combine(Folder, "bikpods.log");
 
     // Under WriteLock.
     private static StreamWriter? _writer;
 
     static Log()
     {
-        var thread = new Thread(WriteLoop) { IsBackground = true, Name = "WPods log", Priority = ThreadPriority.BelowNormal };
+        var thread = new Thread(WriteLoop) { IsBackground = true, Name = "BikPods log", Priority = ThreadPriority.BelowNormal };
         thread.Start();
     }
 

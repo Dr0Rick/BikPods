@@ -6,16 +6,16 @@
 #define UsbipSetup "USBip-0.9.8.1-x64.exe"
 
 [Setup]
-AppId={{08E1B0A8-4D58-46F6-B9EC-006F5CC3A69F}
-AppName=WPods
+AppId={{6F2D7C1E-93B4-4C0A-8A57-B1C90DE4F326}
+AppName=BikPods
 AppVersion={#AppVersion}
-AppPublisher=WPods
-AppCopyright=Copyright (C) 2026 fpndev (rimjoeh) <rimjoeh@gmail.com>
+AppPublisher=Bikrant
+AppCopyright=Copyright (C) 2026 fpndev (rimjoeh) <rimjoeh@gmail.com>. Modified 2026 by Bikrant.
 LicenseFile=TERMS.rtf
 VersionInfoVersion={#AppVersion}
-UninstallDisplayName=WPods
-UninstallDisplayIcon={app}\WPods.exe
-DefaultDirName={autopf}\WPods
+UninstallDisplayName=BikPods
+UninstallDisplayIcon={app}\BikPods.exe
+DefaultDirName={autopf}\BikPods
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64os
@@ -28,24 +28,23 @@ SolidCompression=yes
 ; Restart Manager closes only the app and never restarts it (it would run elevated). The service keeps running
 ; through the copy (see MoveServiceFilesAside); stopped by Restart Manager, it would leave the adapter on WinUSB.
 CloseApplications=yes
-CloseApplicationsFilter=WPods.exe
+CloseApplicationsFilter=BikPods.exe
 RestartApplications=no
 ; Only NeedRestart offers a restart; a Test Mode change applies at the user's next restart.
 RestartIfNeededByRun=no
 SetupLogging=yes
 OutputDir=..\dist
-OutputBaseFilename=WPods-Setup
+OutputBaseFilename=BikPods-Setup
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: startup; Description: "Start WPods when I sign in"; Check: IsFirstInstall
-Name: autoupdate; Description: "Keep WPods up to date automatically"
+Name: startup; Description: "Start BikPods when I sign in"; Check: IsFirstInstall
 
 [InstallDelete]
 ; Service files the previous update moved aside while the service used them (see MoveServiceFilesAside).
 Type: files; Name: "{app}\*.old-*"
 ; Left by an older service version that rotated its log; nothing writes it any more.
-Type: files; Name: "{commonappdata}\WPods\logs\service.1.log"
+Type: files; Name: "{commonappdata}\BikPods\logs\service.1.log"
 ; Folders fully owned by the app: drop files a previous version had (e.g. a removed locale would stay selectable).
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\locales"
@@ -64,16 +63,16 @@ Source: "stereo-mic.ps1"; Flags: dontcopy
 [UninstallDelete]
 Type: files; Name: "{app}\drivers\installed.txt"
 ; Updates the service downloaded.
-Type: filesandordirs; Name: "{commonappdata}\WPods\updates"
+Type: filesandordirs; Name: "{commonappdata}\BikPods\updates"
 
 [Icons]
-Name: "{autoprograms}\WPods"; Filename: "{app}\WPods.exe"
-Name: "{autodesktop}\WPods"; Filename: "{app}\WPods.exe"; Tasks: desktopicon
+Name: "{autoprograms}\BikPods"; Filename: "{app}\BikPods.exe"
+Name: "{autodesktop}\BikPods"; Filename: "{app}\BikPods.exe"; Tasks: desktopicon
 
 [Run]
 ; The app writes the HKCU Run value itself, as the user who started Setup (never the elevating admin).
-Filename: "{app}\WPods.exe"; Parameters: "--register-startup"; Tasks: startup; Check: IsFirstInstall; Flags: runasoriginaluser waituntilterminated
-Filename: "{app}\WPods.exe"; Description: "{cm:LaunchProgram,WPods}"; Check: not FromService; Flags: postinstall runasoriginaluser nowait
+Filename: "{app}\BikPods.exe"; Parameters: "--register-startup"; Tasks: startup; Check: IsFirstInstall; Flags: runasoriginaluser waituntilterminated
+Filename: "{app}\BikPods.exe"; Description: "{cm:LaunchProgram,BikPods}"; Check: not FromService; Flags: postinstall runasoriginaluser nowait
 
 [UninstallRun]
 ; Runs before the service and usbip-win2 are removed (usPostUninstall); the RunOnceId matches the
@@ -89,9 +88,9 @@ const
   WebView2Key = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   UsbipSetup = '{#UsbipSetup}';
-  ServiceName = 'WPodsService';
+  ServiceName = 'BikPodsService';
   // HKLM 64-bit view: TestSigningByWPods (WPods 0.2.x turned Test Mode on), UsbipInstalledByWPods.
-  WPodsKey = 'SOFTWARE\WPods';
+  WPodsKey = 'SOFTWARE\BikPods';
   // Exit code of RunMicrosoftInstaller when the file is not validly signed by Microsoft Corporation.
   NotMicrosoftSigned = 22352;
   SystemCodeIntegrityInformation = 103;
@@ -146,16 +145,28 @@ var
   MovedAsideStamp: String;
   // The files are installed (ssPostInstall reached): no rollback can take the new service files away any more.
   FilesInstalled: Boolean;
-  // The Select Tasks page was shown (it shows the current auto-update choice, see CurPageChanged).
-  TasksPageShown: Boolean;
+
+// The original WPods uses the same Bluetooth adapter, so only one of the two may be installed.
+function OriginalWPodsInstalled: Boolean;
+begin
+  Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\WPodsService') or
+    RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{08E1B0A8-4D58-46F6-B9EC-006F5CC3A69F}_is1');
+end;
 
 function InitializeSetup: Boolean;
 begin
+  if OriginalWPodsInstalled then begin
+    SuppressibleMsgBox('WPods is installed on this PC. BikPods and WPods both take over your Bluetooth adapter, so ' +
+      'only one can be installed. Uninstall WPods in Windows Settings, Apps, restart, and run this Setup again.',
+      mbError, MB_OK, IDOK);
+    Result := False;
+    Exit;
+  end;
   // Read once, before this install registers itself: an update must not touch the user's startup choice.
   FirstInstall := not RegKeyExists(HKLM64,
-    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{08E1B0A8-4D58-46F6-B9EC-006F5CC3A69F}_is1');
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F2D7C1E-93B4-4C0A-8A57-B1C90DE4F326}_is1');
   if not RegQueryStringValue(HKLM64,
-    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{08E1B0A8-4D58-46F6-B9EC-006F5CC3A69F}_is1',
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F2D7C1E-93B4-4C0A-8A57-B1C90DE4F326}_is1',
     'DisplayVersion', PreviousVersion) then
     PreviousVersion := '';
   Result := True;
@@ -432,7 +443,7 @@ function ServiceWaitsForRestart: Boolean;
 var
   Value: Cardinal;
 begin
-  Result := RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'WaitsForRestart', Value) and (Value = 1);
+  Result := RegQueryDWordValue(HKLM64, 'SOFTWARE\BikPods\Service', 'WaitsForRestart', Value) and (Value = 1);
 end;
 
 function ServiceRegistered: Boolean;
@@ -493,20 +504,20 @@ begin
     // No desktop shortcut: usbip-win2 is a part of WPods, not an app the user opens.
     if not Exec(ExpandConstant('{tmp}\' + UsbipSetup), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!desktopicon" ' +
       '/LOG="' + LogFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Result := 'Setup could not install a part WPods needs for Bluetooth (usbip-win2): ' + SysErrorMessage(Code) +
+      Result := 'Setup could not install a part BikPods needs for Bluetooth (usbip-win2): ' + SysErrorMessage(Code) +
         ' Nothing was installed.'
     else begin
       Log(Format('usbip-win2 installer exit code: %d', [Code]));
       if UsbipInstalled then begin
         UsbipJustInstalled := True;
         if not RegWriteDWordValue(HKLM64, WPodsKey, 'UsbipInstalledByWPods', 1) then
-          Log('Could not record HKLM64\SOFTWARE\WPods\UsbipInstalledByWPods.');
+          Log('Could not record HKLM64\SOFTWARE\BikPods\UsbipInstalledByWPods.');
       end else begin
         // Its log lives in {tmp}, which goes when Setup exits: keep it in this log.
         if LoadStringsFromFile(LogFile, Lines) then
           for I := 0 to GetArrayLength(Lines) - 1 do
             Log('usbip-win2: ' + Lines[I]);
-        Result := Format('Setup could not install a part WPods needs for Bluetooth (usbip-win2, error %d). ' +
+        Result := Format('Setup could not install a part BikPods needs for Bluetooth (usbip-win2, error %d). ' +
           'Nothing was installed.', [Code]);
       end;
     end;
@@ -521,13 +532,13 @@ var
   Code: Integer;
   Exe: String;
 begin
-  Exe := ExpandConstant('{app}\WPods.Service.exe');
+  Exe := ExpandConstant('{app}\BikPods.Service.exe');
   if not FileExists(Exe) then
     Exit;
   if not ExecAndLogOutput(Exe, '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code, nil) then
-    Log('Could not run WPods.Service.exe --stop: ' + SysErrorMessage(Code))
+    Log('Could not run BikPods.Service.exe --stop: ' + SysErrorMessage(Code))
   else if Code <> 0 then
-    Log(Format('WPods.Service.exe --stop exit code: %d', [Code]));
+    Log(Format('BikPods.Service.exe --stop exit code: %d', [Code]));
 end;
 
 // Files the running service keeps open. Files in use can be renamed, so they are moved aside before the copy or
@@ -535,8 +546,8 @@ end;
 function ServiceFiles: TArrayOfString;
 begin
   SetArrayLength(Result, 6);
-  Result[0] := 'WPods.Service.exe';
-  Result[1] := 'WPods.Service.dll';
+  Result[0] := 'BikPods.Service.exe';
+  Result[1] := 'BikPods.Service.dll';
   Result[2] := 'System.ServiceProcess.ServiceController.dll';
   Result[3] := 'System.Diagnostics.EventLog.dll';
   Result[4] := 'System.Diagnostics.EventLog.Messages.dll';
@@ -621,7 +632,7 @@ begin
     '$d = $p[$id]; $o += (''{0} | present={1} | {2}'' -f $id, $d.Present, $d.FriendlyName) } } }; ' +
     '$o += ''paired classic: '' + ((Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices ' +
     '-ErrorAction SilentlyContinue).PSChildName -join '', ''); ' +
-    '$o | Add-Content C:\ProgramData\WPods-bluetooth.txt; $o"', '', SW_HIDE, ewWaitUntilTerminated, Code, nil);
+    '$o | Add-Content C:\ProgramData\BikPods-bluetooth.txt; $o"', '', SW_HIDE, ewWaitUntilTerminated, Code, nil);
 end;
 
 // Pages: Leave Test Mode.
@@ -661,7 +672,7 @@ var
   Msg: String;
 begin
   Msg := 'Restart into your PC''s firmware settings now?' + #13#10#13#10 + 'Save your work first. Setup closes ' +
-    'without updating WPods; run it again after Windows starts.';
+    'without updating BikPods; run it again after Windows starts.';
   if LeaveTestModeBox.Checked and not TestModeTurnedOff then
     Msg := Msg + ' Setup turns Test Mode off before the restart.';
   if RecoveryKeyBox <> nil then
@@ -699,9 +710,9 @@ var
   Top: Integer;
 begin
   LeavePage := CreateCustomPage(AfterID, 'Leave Test Mode',
-    'Windows Test Mode is on. This version of WPods no longer needs it.');
-  Text := AddText(LeavePage, 0, 'Older versions of WPods needed Windows Test Mode. If you tick the box, Setup ' +
-    'turns it off after it installs WPods; it takes effect when you restart Windows. Leave it on if other software ' +
+    'Windows Test Mode is on. This version of BikPods no longer needs it.');
+  Text := AddText(LeavePage, 0, 'Older versions of BikPods needed Windows Test Mode. If you tick the box, Setup ' +
+    'turns it off after it installs BikPods; it takes effect when you restart Windows. Leave it on if other software ' +
     'you use needs it.');
   Top := Text.Top + Text.Height + ScaleY(6);
   LeaveTestModeBox := TNewCheckBox.Create(LeavePage);
@@ -776,12 +787,12 @@ begin
   DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc), nil);
   DownloadPage.ShowBaseNameInsteadOfUrl := True;
   BluetoothPage := CreateOutputMsgPage(wpLicense, 'Bluetooth', 'What happens to your Bluetooth.',
-    'WPods works through your PC''s Bluetooth. Your other Bluetooth devices (headphones, speakers, mice, ' +
+    'BikPods works through your PC''s Bluetooth. Your other Bluetooth devices (headphones, speakers, mice, ' +
     'keyboards, controllers) keep working as before, and you don''t need to pair them again.' + #13#10#13#10 +
     'While Setup runs, Bluetooth turns off for a short while, and your USB devices (including keyboard and ' +
     'mouse) may disconnect for a moment. If Setup asks you to restart Windows, Bluetooth comes back after the ' +
     'restart.' + #13#10#13#10 +
-    'If something goes wrong, or when you uninstall WPods, your Bluetooth goes back to how it was before.' + #13#10#13#10 +
+    'If something goes wrong, or when you uninstall BikPods, your Bluetooth goes back to how it was before.' + #13#10#13#10 +
     'Includes usbip-win2 (c) 2021-2026 Vadym Hrynchyshyn, BSD 2-Clause License');
   if NeedsLeavePage then begin
     BitLockerStatus := BitLocker('status', 0);
@@ -810,17 +821,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 var
   Problem: Integer;
-  AutoUpdate: Cardinal;
 begin
-  // An update shows the auto-update choice as it is now (the app may have changed it), not the one Setup remembers.
-  if (CurPageID = wpSelectTasks) and not TasksPageShown then begin
-    TasksPageShown := True;
-    if RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', AutoUpdate) then
-      if AutoUpdate = 0 then
-        WizardSelectTasks('!autoupdate')
-      else
-        WizardSelectTasks('autoupdate');
-  end;
   if LeavePage <> nil then
     if CurPageID = LeavePage.ID then
       UpdateLeavePage(nil);
@@ -829,7 +830,7 @@ begin
     AdapterChecked := True;
     Problem := AdapterProblem;
     if Problem = 3 then
-      BluetoothPage.MsgLabel.Caption := 'Warning: your PC''s Bluetooth adapter isn''t connected over USB, so WPods ' +
+      BluetoothPage.MsgLabel.Caption := 'Warning: your PC''s Bluetooth adapter isn''t connected over USB, so BikPods ' +
         'can''t work with it (error B3). A USB Bluetooth adapter, such as a small USB dongle, works.' + #13#10#13#10 +
         BluetoothPage.MsgLabel.Caption;
   end;
@@ -883,8 +884,8 @@ procedure StopWPods;
 var
   Code: Integer;
 begin
-  Exec(PowerShell, '-NoProfile -NonInteractive -Command "Get-Process WPods -ErrorAction Ignore | ' +
-    'Where-Object Path -eq ' + PSString(ExpandConstant('{app}\WPods.exe')) + ' | ' +
+  Exec(PowerShell, '-NoProfile -NonInteractive -Command "Get-Process BikPods -ErrorAction Ignore | ' +
+    'Where-Object Path -eq ' + PSString(ExpandConstant('{app}\BikPods.exe')) + ' | ' +
     'ForEach-Object { $_.Kill(); $_.WaitForExit(10000) | Out-Null }"', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
@@ -899,15 +900,15 @@ procedure RemoveLegacyDrivers;
 var
   Code: Integer;
 begin
-  WizardForm.StatusLabel.Caption := 'Removing the drivers older versions of WPods used...';
+  WizardForm.StatusLabel.Caption := 'Removing the drivers older versions of BikPods used...';
   if not ExecAndLogOutput(PowerShell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
     ExpandConstant('{app}\drivers\drivers.ps1') + '" -Uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code, nil) then
-    SuppressibleMsgBox('Setup could not start removing the drivers older versions of WPods used: ' +
+    SuppressibleMsgBox('Setup could not start removing the drivers older versions of BikPods used: ' +
       SysErrorMessage(Code) + #13#10#13#10 + 'Run Setup again to retry.', mbError, MB_OK, IDOK)
   else if Code = 3010 then
-    Log('Old WPods drivers removed; Windows finishes removing them at the next restart.')
+    Log('Old BikPods drivers removed; Windows finishes removing them at the next restart.')
   else if Code <> 0 then
-    SuppressibleMsgBox(Format('Setup could not remove all the drivers older versions of WPods used (error %d). ' +
+    SuppressibleMsgBox(Format('Setup could not remove all the drivers older versions of BikPods used (error %d). ' +
       'Run Setup again to retry. Details are in the setup log:' + #13#10 + '%s', [Code,
       ExpandConstant('{log}')]), mbError, MB_OK, IDOK);
 end;
@@ -948,30 +949,15 @@ begin
   Params := '--install';
   if UsbipJustInstalled or ServiceWaitsForRestart then
     Params := '--install --no-start';
-  if not ExecAndLogOutput(ExpandConstant('{app}\WPods.Service.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated,
+  if not ExecAndLogOutput(ExpandConstant('{app}\BikPods.Service.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated,
     Code, nil) then
-    SuppressibleMsgBox('WPods was installed, but Setup could not start setting up its background service: ' +
+    SuppressibleMsgBox('BikPods was installed, but Setup could not start setting up its background service: ' +
       SysErrorMessage(Code) + #13#10#13#10 + 'Run Setup again to retry.', mbError, MB_OK, IDOK)
   else if Code <> 0 then
-    SuppressibleMsgBox(Format('WPods was installed, but its background service could not be set up (error %d). ' +
-      'WPods cannot connect to your AirPods until it is.' + #13#10#13#10 +
+    SuppressibleMsgBox(Format('BikPods was installed, but its background service could not be set up (error %d). ' +
+      'BikPods cannot connect to your AirPods until it is.' + #13#10#13#10 +
       'Run Setup again to retry. Details are in the setup log:' + #13#10 + '%s', [Code, ExpandConstant('{log}')]),
       mbError, MB_OK, IDOK);
-end;
-
-// The service reads this value and the app's switch changes it; a silent update keeps the current choice.
-procedure SaveAutoUpdate;
-var
-  Value: Cardinal;
-begin
-  if not TasksPageShown and RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', Value) then
-    Exit;
-  if WizardIsTaskSelected('autoupdate') then
-    Value := 1
-  else
-    Value := 0;
-  if not RegWriteDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', Value) then
-    Log('Could not write HKLM\SOFTWARE\WPods\Service\AutoUpdate.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -995,8 +981,6 @@ begin
         WizardForm.StatusLabel.Caption := 'Turning Windows Test Mode off...';
         LeaveTestMode(True);
       end;
-    if not FromService then
-      SaveAutoUpdate;
   end;
 end;
 
@@ -1022,15 +1006,15 @@ var
   I: Integer;
   Dir: String;
 begin
-  Result := FileExists(ExpandConstant('{app}\WPods.Service.exe'));
+  Result := FileExists(ExpandConstant('{app}\BikPods.Service.exe'));
   if not Result then
     Exit;
   Dir := ExpandConstant('{tmp}\svc');
   ForceDirectories(Dir);
   Names := ServiceFiles;
   SetArrayLength(Names, GetArrayLength(Names) + 2);
-  Names[GetArrayLength(Names) - 2] := 'WPods.Service.deps.json';
-  Names[GetArrayLength(Names) - 1] := 'WPods.Service.runtimeconfig.json';
+  Names[GetArrayLength(Names) - 2] := 'BikPods.Service.deps.json';
+  Names[GetArrayLength(Names) - 1] := 'BikPods.Service.runtimeconfig.json';
   for I := 0 to GetArrayLength(Names) - 1 do
     if FileExists(ExpandConstant('{app}\') + Names[I]) and
       not FileCopy(ExpandConstant('{app}\') + Names[I], Dir + '\' + Names[I], False) then begin
@@ -1052,25 +1036,25 @@ begin
     // No service program but a registered service: nothing here can give the adapter back.
     AdapterRestored := not ServiceRegistered;
     if not AdapterRestored then begin
-      Log('WPods.Service.exe is missing but the service is registered: the adapter cannot be given back.');
-      SuppressibleMsgBox('Uninstall could not give your Bluetooth adapter back to Windows: a WPods file is missing. ' +
-        'It kept usbip-win2. Install WPods again, then uninstall it.', mbError, MB_OK, IDOK);
+      Log('BikPods.Service.exe is missing but the service is registered: the adapter cannot be given back.');
+      SuppressibleMsgBox('Uninstall could not give your Bluetooth adapter back to Windows: a BikPods file is missing. ' +
+        'It kept usbip-win2. Install BikPods again, then uninstall it.', mbError, MB_OK, IDOK);
     end;
     Exit;
   end;
   if Exec(Exe, '--uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
     Exit;
-  Log(Format('WPods.Service.exe --uninstall failed (code %d).', [Code]));
+  Log(Format('BikPods.Service.exe --uninstall failed (code %d).', [Code]));
   if not Exec(Exe, '--restore-native', '', SW_HIDE, ewWaitUntilTerminated, RestoreCode) then
     RestoreCode := 1;
   AdapterRestored := RestoreCode = 0;
   if AdapterRestored then
-    SuppressibleMsgBox(Format('Uninstall could not remove the WPods background service (error %d), but it gave your ' +
+    SuppressibleMsgBox(Format('Uninstall could not remove the BikPods background service (error %d), but it gave your ' +
       'Bluetooth adapter back to Windows.', [Code]), mbError, MB_OK, IDOK)
   else begin
-    Log(Format('WPods.Service.exe --restore-native failed (code %d).', [RestoreCode]));
+    Log(Format('BikPods.Service.exe --restore-native failed (code %d).', [RestoreCode]));
     SuppressibleMsgBox(Format('Uninstall could not give your Bluetooth adapter back to Windows (error %d), so it ' +
-      'kept usbip-win2. If Bluetooth does not work after you restart Windows, install WPods again.', [Code]),
+      'kept usbip-win2. If Bluetooth does not work after you restart Windows, install BikPods again.', [Code]),
       mbError, MB_OK, IDOK);
   end;
 end;
@@ -1106,7 +1090,7 @@ var
   ReplugCode: Integer;
 begin
   if CurUninstallStep = usUninstall then begin
-    RemoveSettings := SuppressibleMsgBox('Also remove your WPods settings?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2,
+    RemoveSettings := SuppressibleMsgBox('Also remove your BikPods settings?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2,
       IDNO) = IDYES;
     StopWPods;
     LogBluetoothDevices('uninstall: before');
@@ -1114,28 +1098,28 @@ begin
     // goes now, before [UninstallRun] and the files.
     ServiceKeptForLater := KeepServiceForLater;
     if not ServiceKeptForLater then
-      UninstallService(ExpandConstant('{app}\WPods.Service.exe'));
+      UninstallService(ExpandConstant('{app}\BikPods.Service.exe'));
   end else if CurUninstallStep = usPostUninstall then begin
     if ServiceKeptForLater then begin
-      UninstallService(ExpandConstant('{tmp}\svc\WPods.Service.exe'));
+      UninstallService(ExpandConstant('{tmp}\svc\BikPods.Service.exe'));
       DeleteServiceFilesAside;
     end;
     LogBluetoothDevices('uninstall: adapter back on its own driver');
     // {localappdata} and HKCU belong to the account Uninstall runs as (the signed-in user when they approve the
     // UAC prompt themselves; the admin's when another account elevates it).
-    if RegQueryStringValue(HKCU, RunKey, 'WPods', Startup) and
-      (Pos(Lowercase(ExpandConstant('{app}\WPods.exe')), Lowercase(Startup)) > 0) then
-      RegDeleteValue(HKCU, RunKey, 'WPods');
+    if RegQueryStringValue(HKCU, RunKey, 'BikPods', Startup) and
+      (Pos(Lowercase(ExpandConstant('{app}\BikPods.exe')), Lowercase(Startup)) > 0) then
+      RegDeleteValue(HKCU, RunKey, 'BikPods');
     if RemoveSettings then begin
-      DelTree(ExpandConstant('{localappdata}\WPods'), True, True, True);
-      RegDeleteValue(HKCU, 'SOFTWARE\WPods', 'AutoUpdate');
-      RegDeleteKeyIfEmpty(HKCU, 'SOFTWARE\WPods');
+      DelTree(ExpandConstant('{localappdata}\BikPods'), True, True, True);
+      RegDeleteValue(HKCU, 'SOFTWARE\BikPods', 'AutoUpdate');
+      RegDeleteKeyIfEmpty(HKCU, 'SOFTWARE\BikPods');
     end;
     UninstallUsbip;
     // The native driver sets paired devices up while usbip-win2 still removes the virtual adapter's nodes, which can
     // leave one failed ("driver error"); a re-plug sets them all up again.
     if UsbipRemoved and ServiceKeptForLater then
-      Exec(ExpandConstant('{tmp}\svc\WPods.Service.exe'), '--replug', '', SW_HIDE, ewWaitUntilTerminated, ReplugCode);
+      Exec(ExpandConstant('{tmp}\svc\BikPods.Service.exe'), '--replug', '', SW_HIDE, ewWaitUntilTerminated, ReplugCode);
     LogBluetoothDevices('uninstall: after usbip-win2');
     // Offer to undo the Test Mode WPods 0.2.x turned on (its drivers are gone by now).
     if TestSigningByWPods then begin

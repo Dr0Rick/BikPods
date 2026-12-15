@@ -345,7 +345,7 @@ internal sealed partial class TrayApp : ApplicationContext
                 _serviceDownTimer.Start();
                 break;
             case ServiceState.Updating:
-                Log.Info("ui", "an update is being installed: closing (the service reopens WPods)");
+                Log.Info("ui", "an update is being installed: closing (the service reopens BikPods)");
                 Exit();
                 break;
         }
@@ -367,7 +367,7 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         if (info.Status == UpdateStatus.Installing)
         {
-            Log.Info("ui", "an update is being installed: closing (the service reopens WPods)");
+            Log.Info("ui", "an update is being installed: closing (the service reopens BikPods)");
             Exit();
             return;
         }

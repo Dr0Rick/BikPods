@@ -1,3 +1,40 @@
+# BikPods
+
+AirPods features on Windows 10 and 11: battery, noise control, ear detection, stereo microphone, hotkeys and more.
+
+BikPods is a modified version of [WPods](https://github.com/FPNDev/wpods) 0.4.5 by fpndev, changed by Bikrant in December 2026. It is licensed under the GPL-3.0, like the original. What is different:
+
+- Its own name, icon, installer, service, settings folder and registry keys.
+- Automatic updates are off, because they would install WPods over it. New versions are built from source.
+- The donation link is gone. To support the original author, visit [WPods](https://github.com/FPNDev/wpods#support-wpods).
+
+**Only one of BikPods and WPods can be installed at a time**: both take over the Bluetooth adapter.
+
+## Build
+
+Run `build.ps1` in Windows PowerShell, from a folder outside OneDrive whose path has only plain English letters. It writes `dist\BikPods-Setup.exe`.
+
+It needs the .NET 10 SDK, Node.js, Python 3.11, Visual Studio with the C++ x64 tools, MSYS2 in `C:\msys64`, and Inno Setup 6. It installs Rust when missing.
+
+## Take in a new WPods version
+
+```powershell
+git fetch upstream --tags
+git merge v0.4.6   # the new release tag
+.\build.ps1
+python tools\check-brand.py .build\publish
+```
+
+## Remove it
+
+Uninstall BikPods in **Settings > Apps > Installed apps**. This gives the Bluetooth adapter back to Windows' own driver.
+
+Logs: `C:\ProgramData\BikPods\logs` (service) and `%LOCALAPPDATA%\BikPods\logs` (app).
+
+---
+
+The original WPods README follows.
+
 <!-- release: v0.4.5 -->
 <p align="center"><img src="docs/logo.png" width="128" alt="WPods logo"></p>
 

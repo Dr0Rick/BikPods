@@ -46,7 +46,7 @@ internal sealed record UpdateInfo(UpdateStatus Status, bool Auto, bool Checked, 
 internal sealed class ServiceStatus : IDisposable
 {
     private const int MaxBackoffShift = 6; // 1 s up to 64 s
-    private const string GuardKey = @"SOFTWARE\WPods\Service";
+    private const string GuardKey = Brand.StateKey;
     private const string GuardValue = "GuardTripped";
 
     private readonly Lock _lock = new();

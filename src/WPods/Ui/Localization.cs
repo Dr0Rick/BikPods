@@ -57,6 +57,10 @@ internal sealed class Localization
                 using FileStream stream = File.OpenRead(path);
                 if (JsonSerializer.Deserialize(stream, LocaleJson.Default.LocaleFile) is { } file)
                 {
+                    foreach (string key in file.Labels.Keys.ToArray())
+                    {
+                        file.Labels[key] = Brand.Localize(key, file.Labels[key]);
+                    }
                     files[Path.GetFileNameWithoutExtension(path)] = file;
                 }
             }

@@ -33,7 +33,7 @@ internal sealed class WebPane : IDisposable
     public static Task<CoreWebView2Environment> CreateEnvironmentAsync() =>
         CoreWebView2Environment.CreateAsync(
             null,
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WPods", "WebView2"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Brand.Name, "WebView2"),
             new CoreWebView2EnvironmentOptions());
 
     /// <summary>Creates the controller in <paramref name="parent"/> and navigates to <paramref name="page"/> (e.g. "index.html").</summary>

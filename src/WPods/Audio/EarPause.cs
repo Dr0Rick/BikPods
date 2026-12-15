@@ -156,7 +156,7 @@ public sealed partial class EarPause
         }
         if (!_pending)
         {
-            Log.Info("earpause", $"{what}: no resume (nothing paused by WPods)");
+            Log.Info("earpause", $"{what}: no resume (nothing paused by BikPods)");
             return;
         }
         _pending = false;

@@ -103,14 +103,14 @@
     },
   };
   var APP = {
-    top: '#5aaeff',
-    bottom: '#0b5cd5',
+    top: '#343a47',
+    bottom: '#11141b',
     bud: '#ffffff',
     budShade: '#dde4ee',
     tip: '#c3cede',
-    vent: '#1b3a66',
-    wave: '#ffffff',
-    shadow: '#00265e',
+    vent: '#1a1d25',
+    wave: '#5eead4',
+    shadow: '#000000',
   };
   function appIcon(size) {
     var id = 'a' + size;
@@ -208,7 +208,7 @@
       (waves
         ? '<path d="M101.5 61.5a52 52 0 0 1 53 0M90 44a72 72 0 0 1 76 0" fill="none" stroke="' +
           APP.wave +
-          '" stroke-opacity="0.6" stroke-width="7" stroke-linecap="round"/>'
+          '" stroke-opacity="0.95" stroke-width="7" stroke-linecap="round"/>'
         : '') +
       '<g filter="url(#' +
       id +
