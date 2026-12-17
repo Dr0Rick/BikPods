@@ -591,6 +591,10 @@ public sealed class NearbyService : IDisposable
         if (pair.LinkUp != up)
         {
             Log.Info("nearby", $"{Mac.Format(pair.Address)} link {(up ? "up" : "down")}, connect waiting={pair.Link is not null}, offer={pair.Offer?.State.ToString() ?? "none"}");
+            if (up)
+            {
+                pair.Lid.LinkUp();
+            }
         }
         pair.LinkUp = up;
         if (!up)

@@ -48,7 +48,9 @@ public class CaseLidTests
     [InlineData("e", 0)]
     [InlineData("COOO", 1)]
     [InlineData("C---", 1)]
-    [InlineData("ce-", 1)]
+    [InlineData("Ce", 1)]
+    [InlineData("Cece-", 1)]
+    [InlineData("ce-", 0)]
     [InlineData("COoe--eoO", 1)]
     [InlineData("COCOCO", 1)]
     [InlineData("COCCCCCCCCCO", 2)]
@@ -68,6 +70,34 @@ public class CaseLidTests
         lid.Gone();
         now += 1_000_000;
         Assert.Equal(1, Openings(lid, ref now, "---"));
+    }
+
+    [Fact]
+    public void TheCaseFallingAsleepIsNoOpening()
+    {
+        var lid = new CaseLid();
+        Assert.False(lid.Report(0x24, 0x38, 0));
+        Assert.True(lid.Report(0x24, 0x31, 37_000));
+        Assert.False(lid.Report(0x20, 0x11, 37_400));
+        Assert.False(lid.Report(0x53, 0x31, 39_500));
+        Assert.False(lid.Report(0x53, 0x39, 40_700));
+        Assert.False(lid.Open);
+        Assert.False(lid.Report(0x22, 0x11, 49_900));
+        Assert.False(lid.Open);
+    }
+
+    [Fact]
+    public void AnOpeningBeforeTheLinkIsOldNews()
+    {
+        var lid = new CaseLid();
+        long now = 0;
+        Openings(lid, ref now, "OCCCCCCCCCC");
+        lid.Gone();
+        lid.LinkUp();
+        now += 10_000;
+        Assert.Equal(0, Openings(lid, ref now, "---"));
+        Assert.Equal(1, Openings(lid, ref now, "OOO"));
+        Assert.Equal(1, Openings(lid, ref now, "CCCCCCCC---"));
     }
 
     [Fact]

@@ -6,7 +6,6 @@ internal sealed class CaseLid
 
     private const byte BothInCase = 0x04;
     private const byte SenderInCase = 0x40;
-    private const byte AnyInCase = 0x54;
     private const byte LidClosed = 0x08;
 
     private enum LastWord
@@ -18,6 +17,7 @@ internal sealed class CaseLid
 
     private LastWord _last;
     private long _lastOpen;
+    private bool _bothIn;
 
     public bool Open { get; private set; }
 
@@ -25,14 +25,12 @@ internal sealed class CaseLid
 
     public bool Report(byte status, byte lid, long now)
     {
-        if ((status & AnyInCase) == 0)
+        bool bothIn = (status & BothInCase) != 0;
+        if (!bothIn && (status & SenderInCase) == 0)
         {
-            return _last == LastWord.Shut && Opened(now);
+            return _last == LastWord.Shut && _bothIn && Opened(now);
         }
-        if ((status & (BothInCase | SenderInCase)) == 0)
-        {
-            return false;
-        }
+        _bothIn = bothIn;
         if ((lid & LidClosed) == 0)
         {
             return Opened(now);
@@ -66,6 +64,14 @@ internal sealed class CaseLid
         Open = false;
         ClosesAt = 0;
         if (_last == LastWord.Opened)
+        {
+            _last = LastWord.None;
+        }
+    }
+
+    public void LinkUp()
+    {
+        if (_last == LastWord.Shut)
         {
             _last = LastWord.None;
         }
