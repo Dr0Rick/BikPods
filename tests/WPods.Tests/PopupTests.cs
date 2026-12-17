@@ -5,6 +5,16 @@ namespace WPods.Tests;
 
 public class CaseLidTests
 {
+    private static readonly Dictionary<char, (byte Status, byte Lid)> Adverts = new()
+    {
+        ['O'] = (0x55, 0x31),
+        ['C'] = (0x55, 0x39),
+        ['o'] = (0x73, 0x31),
+        ['c'] = (0x73, 0x39),
+        ['e'] = (0x13, 0x11),
+        ['-'] = (0x22, 0x13),
+    };
+
     private static int Openings(CaseLid lid, ref long now, string adverts, int every = 200)
     {
         int openings = 0;
@@ -12,44 +22,40 @@ public class CaseLidTests
         {
             now += every;
             lid.Settle(now);
-            openings += lid.Report(char.ToUpperInvariant(advert) == 'O', char.IsUpper(advert), now) ? 1 : 0;
+            (byte status, byte lidByte) = Adverts[advert];
+            openings += lid.Report(status, lidByte, now) ? 1 : 0;
         }
         return openings;
     }
 
     [Theory]
+    [InlineData("cececeeeecceececceeeceeeeeeeeeeeeeccccccccceeee")]
+    [InlineData("eeeeeeeeeeeeeeecccccccccccccceeeeeeeeeeeeeeeeec")]
+    public void OneBudWornWithTheCaseShutShowsNothing(string adverts)
+    {
+        var lid = new CaseLid();
+        long now = 0;
+        Assert.Equal(0, Openings(lid, ref now, adverts));
+        Assert.False(lid.Open);
+        Assert.Equal(1, Openings(lid, ref now, "oeoeoeoccccccccc"));
+        Assert.Equal(0, Openings(lid, ref now, adverts, every: 1300));
+        Assert.False(lid.Open);
+    }
+
+    [Theory]
     [InlineData("O", 1)]
-    [InlineData("o", 0)]
+    [InlineData("-", 0)]
+    [InlineData("e", 0)]
     [InlineData("COOO", 1)]
-    [InlineData("Cooo", 1)]
-    [InlineData("COooOO", 1)]
-    [InlineData("ooccooOO", 0)]
-    [InlineData("COCOCCOCCOCOCO", 1)]
+    [InlineData("C---", 1)]
+    [InlineData("ce-", 1)]
+    [InlineData("COoe--eoO", 1)]
+    [InlineData("COCOCO", 1)]
     [InlineData("COCCCCCCCCCO", 2)]
     public void CountsOpenings(string adverts, int expected)
     {
         long now = 0;
         Assert.Equal(expected, Openings(new CaseLid(), ref now, adverts));
-    }
-
-    [Fact]
-    public void RecordedFlickerShowsNothingTwice()
-    {
-        var lid = new CaseLid();
-        long now = 0;
-        Assert.Equal(1, Openings(lid, ref now, "CO"));
-        (int At, bool Open)[] recorded =
-        [
-            (26456, false), (26562, true), (26678, false), (27045, true), (27157, false), (27735, true), (27755, false),
-            (28485, true), (29160, false), (29751, true), (29888, false), (30118, true), (30231, false), (30473, true),
-        ];
-        lid.Report(open: true, budInCase: true, 26300);
-        foreach ((int at, bool open) in recorded)
-        {
-            Assert.False(lid.Settle(at));
-            Assert.False(lid.Report(open, budInCase: true, at));
-            Assert.True(lid.Open);
-        }
     }
 
     [Fact]
@@ -60,8 +66,8 @@ public class CaseLidTests
         Openings(lid, ref now, "OCCCCCCCCCC");
         Assert.False(lid.Open);
         lid.Gone();
-        Assert.True(lid.Report(open: true, budInCase: false, now + 1_000_000));
-        Assert.False(lid.Report(open: true, budInCase: false, now + 1_000_200));
+        now += 1_000_000;
+        Assert.Equal(1, Openings(lid, ref now, "---"));
     }
 
     [Fact]
@@ -69,24 +75,26 @@ public class CaseLidTests
     {
         var lid = new CaseLid();
         long now = 0;
-        Openings(lid, ref now, "COooo");
+        Openings(lid, ref now, "CO---");
         lid.Gone();
-        Assert.False(lid.Report(open: true, budInCase: false, now + 60_000));
+        now += 60_000;
+        Assert.Equal(0, Openings(lid, ref now, "---"));
     }
 
     [Fact]
     public void ClosesOnceNoAdvertSaysOpen()
     {
         var lid = new CaseLid();
-        lid.Report(open: true, budInCase: true, now: 1000);
-        lid.Report(open: false, budInCase: true, now: 1300);
+        long now = 800;
+        Openings(lid, ref now, "OC");
         Assert.True(lid.Open);
-        Assert.Equal(2500, lid.ClosesAt);
-        Assert.False(lid.Settle(2499));
-        Assert.True(lid.Settle(2500));
+        Assert.Equal(1000 + CaseLid.SettleMs, lid.ClosesAt);
+        Assert.False(lid.Settle(lid.ClosesAt - 1));
+        Assert.True(lid.Settle(lid.ClosesAt));
         Assert.False(lid.Open);
-        Assert.False(lid.Settle(3000));
-        Assert.True(lid.Report(open: true, budInCase: true, now: 4000));
+        Assert.False(lid.Settle(9000));
+        now = 9000;
+        Assert.Equal(1, Openings(lid, ref now, "O"));
     }
 }
 

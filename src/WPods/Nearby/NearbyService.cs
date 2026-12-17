@@ -398,7 +398,7 @@ public sealed class NearbyService : IDisposable
         }
         bool wasOpen = pair.LidOpen;
         bool budInCase = Proximity.IsBudInCase(data);
-        bool caseOpened = pair.Lid.Report(Proximity.IsLidOpen(data), budInCase, pair.LastSeen);
+        bool caseOpened = pair.Lid.Report(data[5], data[8], pair.LastSeen);
         if (pair.Lid.ClosesAt != 0 && pair.Lid.ClosesAt < _lidDue)
         {
             _lidDue = pair.Lid.ClosesAt;
@@ -406,7 +406,7 @@ public sealed class NearbyService : IDisposable
         }
         if (arrived || wasOpen != pair.LidOpen || budInCase != pair.BudInCase)
         {
-            Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.LidOpen ? "open" : "closed")}, bud in case={budInCase}, linkUp={pair.LinkUp}");
+            Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.LidOpen ? "open" : "closed")}, bud in case={budInCase}, linkUp={pair.LinkUp}, advert {data[5]:X2} {data[8]:X2}");
         }
         pair.BudInCase = budInCase;
         bool inEar = Proximity.IsInEar(data);

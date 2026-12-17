@@ -18,8 +18,6 @@ internal static class Proximity
 
     public static ushort ModelId(ReadOnlySpan<byte> data) => (ushort)(data[3] | data[4] << 8);
 
-    public static bool IsLidOpen(ReadOnlySpan<byte> data) => (data[8] & 0x08) == 0;
-
     public static bool IsBudInCase(ReadOnlySpan<byte> data) => (data[5] & 0x54) != 0;
 
     public static bool IsInEar(ReadOnlySpan<byte> data) => (data[5] & 0x0A) != 0;

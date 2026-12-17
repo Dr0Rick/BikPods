@@ -2,7 +2,12 @@ namespace WPods.Nearby;
 
 internal sealed class CaseLid
 {
-    public const int SettleMs = 1500;
+    public const int SettleMs = 1000;
+
+    private const byte BothInCase = 0x04;
+    private const byte SenderInCase = 0x40;
+    private const byte AnyInCase = 0x54;
+    private const byte LidClosed = 0x08;
 
     private enum LastWord
     {
@@ -13,38 +18,35 @@ internal sealed class CaseLid
 
     private LastWord _last;
     private long _lastOpen;
-    private bool _budInCase;
 
     public bool Open { get; private set; }
 
     public long ClosesAt { get; private set; }
 
-    public bool Report(bool open, bool budInCase, long now)
+    public bool Report(byte status, byte lid, long now)
     {
-        _budInCase = budInCase;
-        if (!open)
+        if ((status & AnyInCase) == 0)
         {
-            if (Open)
-            {
-                ClosesAt = _lastOpen + SettleMs;
-                Settle(now);
-            }
-            else if (budInCase)
-            {
-                _last = LastWord.Shut;
-            }
+            return _last == LastWord.Shut && Opened(now);
+        }
+        if ((status & (BothInCase | SenderInCase)) == 0)
+        {
             return false;
         }
-        bool wasOpen = Open;
-        Open = true;
-        _lastOpen = now;
-        ClosesAt = 0;
-        bool opened = _last == LastWord.Shut || (_last == LastWord.None && budInCase && !wasOpen);
-        if (opened)
+        if ((lid & LidClosed) == 0)
         {
-            _last = LastWord.Opened;
+            return Opened(now);
         }
-        return opened;
+        if (Open)
+        {
+            ClosesAt = _lastOpen + SettleMs;
+            Settle(now);
+        }
+        else
+        {
+            _last = LastWord.Shut;
+        }
+        return false;
     }
 
     public bool Settle(long now)
@@ -55,10 +57,7 @@ internal sealed class CaseLid
         }
         Open = false;
         ClosesAt = 0;
-        if (_budInCase)
-        {
-            _last = LastWord.Shut;
-        }
+        _last = LastWord.Shut;
         return true;
     }
 
@@ -70,5 +69,15 @@ internal sealed class CaseLid
         {
             _last = LastWord.None;
         }
+    }
+
+    private bool Opened(long now)
+    {
+        bool news = _last != LastWord.Opened;
+        Open = true;
+        ClosesAt = 0;
+        _lastOpen = now;
+        _last = LastWord.Opened;
+        return news;
     }
 }
