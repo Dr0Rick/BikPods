@@ -61,6 +61,16 @@ internal sealed partial class HciProxy
             NoteWindowsRfcommLocked(link, data);
             return false;
         }
+        if (link.HandsFreeAnswer is { } record && data.Length >= 3 && data[..3].SequenceEqual(record.AsSpan(0, 3)))
+        {
+            link.HandsFreeAnswer = null;
+            if (HandsFreeRecord.IsMissing(data, record))
+            {
+                Log.Info("hfp", $"{link.Address:X12}: Windows has no Hands-Free record: the service gives it");
+                SendL2capLocked(link, cid, record);
+                return true;
+            }
+        }
         if (link.Avdtp is not { } a)
         {
             return false;

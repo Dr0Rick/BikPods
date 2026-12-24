@@ -33,7 +33,8 @@ internal sealed partial class HciProxy
     private readonly byte[] _event = new byte[257];
     private int _eventHave;
     private readonly ByteQueue _eventsOut = new();
-    private readonly byte[] _aclHead = new byte[20];
+    // Long enough for a whole request for the Hands-Free record.
+    private readonly byte[] _aclHead = new byte[26];
     private int _aclHeadHave;
     private Route _aclRoute;
     private int _aclRemaining;
@@ -336,6 +337,18 @@ internal sealed partial class HciProxy
                     if (cid == 0x0001 && !link.InboundOurs)
                     {
                         NoteInboundSignalingLocked(link, head[8..]);
+                    }
+                    if (AppleIdentity && (link.AapDevice || link.Aap is not null))
+                    {
+                        if (whole && HandsFreeRecord.AnswerTo(start) is { } record)
+                        {
+                            link.HandsFreeAnswer = record;
+                        }
+                        else if (link.HandsFreeAnswer is { } waiting && HandsFreeRecord.IsRequest(start) && start[1..3].SequenceEqual(waiting.AsSpan(1, 2)))
+                        {
+                            // Another question with the same number, from a new channel.
+                            link.HandsFreeAnswer = null;
+                        }
                     }
                     if (link.Avdtp is { } stream && cid == stream.SignalLocal)
                     {
@@ -1765,6 +1778,7 @@ internal sealed partial class HciProxy
         public long EchoNotBefore;
         public bool EchoPlanned;
         public bool DroppingPdu;
+        public byte[]? HandsFreeAnswer;
         public byte NextId = 0xC0;
         public readonly Dictionary<byte, Request> Ids = [];
     }
